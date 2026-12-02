@@ -30,6 +30,7 @@ packages = ["app"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py312"
@@ -48,5 +49,6 @@ known-first-party = ["app"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-packages = ["app"]
+mypy_path = "."
+files = ["app"]
 warn_unused_configs = true
