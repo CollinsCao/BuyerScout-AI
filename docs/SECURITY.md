@@ -1,0 +1,74 @@
+# BuyerScout AI — Security and cost controls
+
+Status: Phase 0 planning.
+Last updated: 2026-12-01.
+Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
+
+## Credentials
+
+- Secrets come from the process environment.
+- `.env.example` documents variable names and empty values.
+- `.env` is gitignored and is never required for the offline test suite.
+- Logs, error bodies, and evaluation reports do not include credential values.
+- Provider keys listed in [DATA_SOURCES.md](DATA_SOURCES.md) are introduced in the phase that reads them.
+- GitHub Actions runs the offline suite without those keys.
+
+The local Compose password is a development default for PostgreSQL on the local machine. It is not a production credential and must not be reused outside local Compose.
+
+## Network exposure
+
+The API binds to `127.0.0.1` by default. The MVP has no user authentication. Do not publish the API or the dashboard to the public internet in this configuration. A later ADR is required before authentication and a non-local deployment are added.
+
+Outbound calls are limited to:
+
+- The configured search, rendering, procurement, and LLM endpoints.
+- Public HTTP and HTTPS URLs accepted by the URL policy.
+
+Any other destination is a defect.
+
+## URL policy
+
+Before a request, and again for every redirect, the client resolves the host and rejects the URL when any address is:
+
+- Loopback or unspecified.
+- Private or shared address space, including RFC 1918 and carrier-grade NAT.
+- Link-local, including cloud metadata addresses.
+- A non-global IPv6 address, including unique local and link-local ranges.
+
+Schemes other than `http` and `https` are rejected. DNS answers are checked at request time so a public name that resolves privately is rejected. Redirect chains are limited to three hops. A redirect that fails the policy stops the fetch.
+
+The denylist is applied to the registrable domain and blocks fetches to LinkedIn, Facebook, Instagram, X, and Twitter. Search results may still store those URLs as references that were not fetched.
+
+Response bodies are capped at 1,000,000 bytes. Timeouts and attempt limits are the budget table in [ARCHITECTURE.md](ARCHITECTURE.md#15-run-budgets).
+
+## Untrusted content
+
+Fetched HTML and vendor snippets are data. The workflow may send a bounded excerpt to the LLM only inside the user content for a named extraction task. Extraction output is JSON validated by a schema. A URL in that output is kept only when the run retrieved it. Instructions found in a page cannot change budgets, tools, prompts, or which company is qualified.
+
+Info logs record host, status, byte length, and content hash. They do not record raw page bodies.
+
+## Personal data
+
+Stored contacts are limited to a public contact-page URL, a generic company phone number, and a generic company inbox when that value appears in a fetched source. The extractor drops named people, personal mailboxes, and direct individual numbers before persistence. The product does not send email or messages.
+
+## Access limits
+
+The direct client identifies itself with a project user-agent, does not use cookies, and does not attempt to defeat access controls. If Firecrawl or another rendering provider fetches on our behalf, we still send only URLs that passed our policy, and we confirm the provider’s robots and terms behavior before enabling it. A refused page stays refused.
+
+## Cost controls
+
+- Live mode is off unless `BUYERSCOUT_LIVE_MODE` is enabled.
+- Fixture mode uses checked-in data and cannot call live adapters.
+- Each run copies the budget table and stops when a counter is exhausted. MVP settings may lower a limit and may not raise it above the documented default.
+- HTTP 429 waits for `Retry-After` only inside the remaining run time, and never for more than 30 seconds.
+- Usage counters are persisted even when dollar prices are unknown.
+- Tests construct fakes. A test that needs a live adapter is not part of the default suite.
+- CI does not have a step that exports provider credentials.
+
+## Dependency and supply chain
+
+Phase 1 and later pin runtime and development dependencies in the Python project. The API container uses Python 3.12. Dependency installation is part of an approved implementation phase, not part of planning.
+
+## Failure posture
+
+A security check fails closed: the URL is not fetched, the live adapter is not constructed, or the run ends with an error code. Partial companies that were already stored remain available and keep their evidence status. The operator can distinguish them with `completed_partial`.
