@@ -71,17 +71,26 @@ uv run mypy
 
 These commands do not start PostgreSQL and do not call a paid API. Buyer research is not implemented.
 
-Local results on 2026-12-02, Python 3.12.16 and uv 0.13.10:
+On macOS, a repository under `Documents` or `Desktop` can mark every file inside `.venv` as hidden. Python 3.12 skips hidden `.pth` files, so the editable install is ignored and `import app` only succeeds when the working directory is `backend/`. Pytest `pythonpath` and mypy `mypy_path` are not set, because those settings would hide that failure. Use a virtual environment whose path is not a dot-directory, then point `.venv` at it:
+
+```text
+UV_PROJECT_ENVIRONMENT=venv uv sync --locked
+ln -sfn venv .venv
+```
+
+`venv/` is gitignored. `tests/test_install.py` imports the application with `PYTHONSAFEPATH=1` from a temporary directory. That test fails when the editable `.pth` file is skipped.
+
+Local results on 2026-12-02, Python 3.12.16 and uv 0.13.10, after the install check above:
 
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved and installed the locked environment |
-| `uv run pytest` | 19 passed |
+| `uv run pytest` | 20 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 7 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
-| `GET /health` on 127.0.0.1:8765 | HTTP 200 `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}` |
+| `GET /health` on 127.0.0.1:8765, process started from `/tmp` | HTTP 200 `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}` |
 | `GET /ready` with no database URL | HTTP 503 `{"status":"unavailable","database":"not_configured"}` |
 
 The Docker image was not built, and a live PostgreSQL connection was not opened. `GET /ready` returns `database: ok` only after a real probe succeeds.

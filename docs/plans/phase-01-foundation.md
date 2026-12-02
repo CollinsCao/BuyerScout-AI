@@ -1,6 +1,6 @@
 # Phase 1 — Foundation
 
-Status: Implemented on 2026-12-02. Awaiting review. Do not start Phase 2.
+Status: Review fixes applied on 2026-12-02. Awaiting merge.
 Last updated: 2026-12-02.
 
 ## Goal
@@ -95,15 +95,17 @@ After implementation, from `backend/` on 2026-12-02:
 | Command | Result |
 | --- | --- |
 | `uv sync --locked` | Installed the locked environment on Python 3.12.16 |
-| `uv run pytest` | 19 passed |
+| `uv run pytest` | 20 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | No issues in 7 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
 
-CI runs `uv sync --locked`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy` on Python 3.12. It does not run Docker Compose and it does not set provider credentials.
+The review removed `pythonpath` and `mypy_path`. On this Mac the repository is under `Documents`, so macOS marks `.venv` contents hidden and Python 3.12 skips the editable `.pth` file. Checks use `UV_PROJECT_ENVIRONMENT=venv` with `.venv` linked to `venv`. `tests/test_install.py` imports `app` from a temporary directory with `PYTHONSAFEPATH=1`.
 
-A local smoke test on `127.0.0.1:8765` returned HTTP 200 from `GET /health` and HTTP 503 `not_configured` from `GET /ready`. The process was stopped afterward. The image was not built, and PostgreSQL was not started.
+CI runs `uv sync --locked`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy` on Python 3.12. It uses `actions/checkout@v5` and `astral-sh/setup-uv@v10.4.1`, both of which declare the Node.js 24 runtime. The uv version input is `0.13.10`, matching the API image. CI does not run Docker Compose and it does not set provider credentials.
+
+A process started from `/tmp` with the project interpreter, bound to `127.0.0.1:8765`, returned HTTP 200 from `GET /health` and HTTP 503 `not_configured` from `GET /ready`. The process was stopped afterward. The image was not built, and PostgreSQL was not started.
 
 ## Acceptance criteria
 
