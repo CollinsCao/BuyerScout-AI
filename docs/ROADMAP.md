@@ -3,7 +3,7 @@
 Status: Phase 0 complete. Later phases are not approved.
 Last updated: 2026-12-01.
 
-The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9 measures quality and does not gate the first live run. Contracts used by these phases are defined in [ARCHITECTURE.md](ARCHITECTURE.md).
+The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9 is the comprehensive benchmark and does not gate the first live run. Phases that introduce discovery, evidence, classification, deduplication, or scoring also add a feature-level fixture check in that phase. Contracts used by these phases are defined in [ARCHITECTURE.md](ARCHITECTURE.md). Identity, freshness, and configurable scoring decisions are in [adr/002-identity-and-scoring.md](adr/002-identity-and-scoring.md).
 
 ## Milestones
 
@@ -33,9 +33,9 @@ Acceptance criteria:
 1. The repository contains only the Phase 1 foundation slice from `docs/ARCHITECTURE.md`, plus the existing planning documents. Phase 1 does not add discovery, scoring, LLM, provider, or frontend code.
 2. The API targets Python 3.12. `GET /health` returns HTTP 200 and `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}` without opening a database connection or calling an external provider.
 3. `GET /ready` returns HTTP 503 and `{"status":"unavailable","database":"not_configured"}` when `BUYERSCOUT_DATABASE_URL` is unset. A unit test covers that response without Docker and without network access.
-4. Settings load from the environment. `.env.example` lists `BUYERSCOUT_ENVIRONMENT`, `BUYERSCOUT_LOG_LEVEL`, `BUYERSCOUT_DATABASE_URL`, `BUYERSCOUT_BIND_HOST`, and `BUYERSCOUT_BIND_PORT` and contains no secrets. `.env` is listed in `.gitignore`.
-5. From `backend/`, `pytest`, `ruff check .`, and `mypy` finish with zero errors.
-6. GitHub Actions runs those three commands on Python 3.12 and does not define Tavily, Firecrawl, SAM.gov, or Anthropic credentials.
+4. Settings load from the environment. `.env.example` lists `BUYERSCOUT_ENVIRONMENT`, `BUYERSCOUT_LOG_LEVEL`, `BUYERSCOUT_DATABASE_URL`, `BUYERSCOUT_BIND_HOST`, `BUYERSCOUT_BIND_PORT`, and `BUYERSCOUT_LIVE_MODE`, and contains no secrets. `.env` is listed in `.gitignore`. `BUYERSCOUT_LIVE_MODE` defaults to false.
+5. From `backend/`, `uv sync --locked`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy` finish with zero errors.
+6. GitHub Actions runs those commands on Python 3.12 and does not define Tavily, Firecrawl, SAM.gov, or Anthropic credentials.
 7. `docker-compose.yml` defines PostgreSQL 16 and the test suite does not start it.
 8. Log lines are JSON objects on stdout. A test shows a log record does not contain a sample secret placed in the environment.
 9. README states the Phase 1 commands and states that buyer research is not implemented.

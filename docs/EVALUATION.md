@@ -3,7 +3,9 @@
 Status: Phase 0 definitions only. No metric has been computed.
 Last updated: 2026-12-01.
 
-Phase 9 implements this harness. Until it has been run, the project has no precision, recall, accuracy, duplicate, latency, or cost result to publish.
+Feature-level checks start in the phase that introduces the behavior. A discovery change gets a discovery fixture. An evidence, classification, deduplication, or scoring change gets a fixture that locks that behavior. Those checks are regression guards. They are not the full benchmark.
+
+Phase 9 remains the comprehensive benchmark and the only phase that publishes the metric report defined below. Until that harness has been run, the project has no precision, recall, accuracy, duplicate, latency, or cost result to publish. Phase 1 checks the API foundation only. It does not compute buyer-quality metrics.
 
 ## Principles
 

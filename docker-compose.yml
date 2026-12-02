@@ -1,0 +1,11 @@
+name: buyerscout
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: buyerscout
+      POSTGRES_PASSWORD: buyerscout
+      POSTGRES_DB: buyerscout
+    ports:
+      - "127.0.0.1:5432:5432"

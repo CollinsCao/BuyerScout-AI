@@ -1,7 +1,7 @@
 # Phase 1 — Foundation
 
-Status: Proposed. Not started. Do not implement until the user approves Phase 1.
-Last updated: 2026-12-01.
+Status: Implemented on 2026-12-02. Awaiting review. Do not start Phase 2.
+Last updated: 2026-12-02.
 
 ## Goal
 
@@ -10,7 +10,7 @@ Create a Python 3.12 modular-monolith skeleton that boots a local FastAPI proces
 ## In scope
 
 - `backend/` Python project named `buyerscout`.
-- FastAPI application object at `buyerscout.main:app`.
+- FastAPI application object at `app.main:app`.
 - `GET /health` and `GET /ready`.
 - Environment settings and JSON logging.
 - `Dockerfile` based on Python 3.12, and a root `docker-compose.yml` for PostgreSQL 16.
@@ -26,24 +26,29 @@ Create a Python 3.12 modular-monolith skeleton that boots a local FastAPI proces
 - Starting Docker, installing packages in Phase 0, or calling a paid API.
 - Git init, commit, and push unless the user asks for them separately.
 
-## Host gap
+## Host
 
-The Phase 0 machine has Python 3.13.7 on `PATH` and does not have `python3.12`. Homebrew also exposes a 3.14 binary. Phase 1 verification uses a Python 3.12 interpreter in CI and in the API image. Local `pytest` on 3.13 does not satisfy the phase. The first implementation step, after approval, is to make Python 3.12 available without changing the project standard to 3.13.
+Phase 1 was verified with Python 3.12.16 and uv 0.13.10. The API image and CI also target Python 3.12. The test suite does not start Docker.
 
-The Docker daemon was not verified in Phase 0. The test suite must not depend on it.
-
-## Files to add
+## Files added
 
 ```text
 backend/pyproject.toml
+backend/uv.lock
+backend/.python-version
 backend/Dockerfile
-backend/src/buyerscout/__init__.py
-backend/src/buyerscout/main.py
-backend/src/buyerscout/api/health.py
-backend/src/buyerscout/core/settings.py
-backend/src/buyerscout/core/logging.py
+backend/.dockerignore
+backend/app/__init__.py
+backend/app/main.py
+backend/app/api/__init__.py
+backend/app/api/health.py
+backend/app/core/__init__.py
+backend/app/core/config.py
+backend/app/core/logging.py
+backend/tests/conftest.py
 backend/tests/test_health.py
-backend/tests/test_ready.py
+backend/tests/test_readiness.py
+backend/tests/test_config.py
 backend/tests/test_logging.py
 docker-compose.yml
 .env.example
@@ -64,6 +69,7 @@ Settings and defaults:
 | `BUYERSCOUT_DATABASE_URL` | unset |
 | `BUYERSCOUT_BIND_HOST` | `127.0.0.1` |
 | `BUYERSCOUT_BIND_PORT` | `8000` |
+| `BUYERSCOUT_LIVE_MODE` | `false` |
 
 `/ready` uses a short PostgreSQL probe only when the database URL is set. An unset URL returns `database: not_configured`. A failed probe returns `database: unreachable`. A successful probe returns `database: ok`. The required Phase 1 unit test covers the unset URL and does not open a socket.
 
@@ -76,26 +82,37 @@ Settings and defaults:
 5. Run the verification commands on Python 3.12 and record the real results in the README.
 6. Stop. Do not start Phase 2 in the same change unless the user explicitly expands the phase.
 
-## Verification commands
+## Verification
 
-Run these from `backend/` after the Python 3.12 environment for this project exists:
+The first pytest run, before the `app` package existed, failed during collection:
 
-```text
-pytest
-ruff check .
-mypy
-```
+`ModuleNotFoundError: No module named 'app'`
 
-CI uses `python-version: "3.12"` and the same three commands. It does not run Docker Compose and it does not set provider credentials.
+Exit code 4. No tests ran.
+
+After implementation, from `backend/` on 2026-12-02:
+
+| Command | Result |
+| --- | --- |
+| `uv sync --locked` | Installed the locked environment on Python 3.12.16 |
+| `uv run pytest` | 19 passed |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | No issues in 7 source files |
+| `git diff --check` | No whitespace errors |
+| `docker compose config --quiet` | Configuration parsed |
+
+CI runs `uv sync --locked`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy` on Python 3.12. It does not run Docker Compose and it does not set provider credentials.
+
+A local smoke test on `127.0.0.1:8765` returned HTTP 200 from `GET /health` and HTTP 503 `not_configured` from `GET /ready`. The process was stopped afterward. The image was not built, and PostgreSQL was not started.
 
 ## Acceptance criteria
 
 1. The repository contains only the Phase 1 foundation slice from `docs/ARCHITECTURE.md`, plus the existing planning documents. Phase 1 does not add discovery, scoring, LLM, provider, or frontend code.
 2. The API targets Python 3.12. `GET /health` returns HTTP 200 and `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}` without opening a database connection or calling an external provider.
 3. `GET /ready` returns HTTP 503 and `{"status":"unavailable","database":"not_configured"}` when `BUYERSCOUT_DATABASE_URL` is unset. A unit test covers that response without Docker and without network access.
-4. Settings load from the environment. `.env.example` lists `BUYERSCOUT_ENVIRONMENT`, `BUYERSCOUT_LOG_LEVEL`, `BUYERSCOUT_DATABASE_URL`, `BUYERSCOUT_BIND_HOST`, and `BUYERSCOUT_BIND_PORT` and contains no secrets. `.env` is listed in `.gitignore`.
-5. From `backend/`, `pytest`, `ruff check .`, and `mypy` finish with zero errors.
-6. GitHub Actions runs those three commands on Python 3.12 and does not define Tavily, Firecrawl, SAM.gov, or Anthropic credentials.
+4. Settings load from the environment. `.env.example` lists `BUYERSCOUT_ENVIRONMENT`, `BUYERSCOUT_LOG_LEVEL`, `BUYERSCOUT_DATABASE_URL`, `BUYERSCOUT_BIND_HOST`, `BUYERSCOUT_BIND_PORT`, and `BUYERSCOUT_LIVE_MODE`, and contains no secrets. `.env` is listed in `.gitignore`. `BUYERSCOUT_LIVE_MODE` defaults to false.
+5. From `backend/`, `uv sync --locked`, `uv run pytest`, `uv run ruff check .`, and `uv run mypy` finish with zero errors.
+6. GitHub Actions runs those commands on Python 3.12 and does not define Tavily, Firecrawl, SAM.gov, or Anthropic credentials.
 7. `docker-compose.yml` defines PostgreSQL 16 and the test suite does not start it.
 8. Log lines are JSON objects on stdout. A test shows a log record does not contain a sample secret placed in the environment.
 9. README states the Phase 1 commands and states that buyer research is not implemented.

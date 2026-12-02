@@ -125,7 +125,7 @@ Phase 5 accepts the research loop on checked-in fixtures with no network access.
 
 ## Scoring policy
 
-The operator-facing score is a normalized 0–100 value with a component breakdown. The weights, gates, and qualification rule have a single definition in [ARCHITECTURE.md](ARCHITECTURE.md#scoring). A company is qualified only when every qualification gate passes. The dashboard defaults to qualified companies first and still exposes the other researched companies with the reasons they failed a gate.
+The operator-facing score is a normalized 0–100 value with a component breakdown. Weights, point tables, and the qualification threshold live in the versioned industry pack. The ranking engine reads that pack. The initial Smart Parking values are documented in [ARCHITECTURE.md](ARCHITECTURE.md#10-scoring). A company is qualified only when every qualification gate passes. The dashboard defaults to qualified companies first and still exposes the other researched companies with the reasons they failed a gate.
 
 ## Integrity policy
 
@@ -143,4 +143,4 @@ The live MVP is accepted when every acceptance criterion in Roadmap Phases 1–8
 
 - Which Claude model name will be current when Phase 8 starts. The setting stays explicit; Phase 0 does not pin a model.
 - Whether the operator wants state-level coverage strong enough to add a state or local procurement source after the MVP.
-- How long evidence stays fresh. The planning default is 14 days and can change before Phase 5 without an architecture change.
+- Whether a future source needs a non-null `expires_at`. The default policy re-checks evidence after 14 days and does not expire it.
