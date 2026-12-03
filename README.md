@@ -133,7 +133,7 @@ From `backend/`, the same four commands cover Phases 1–3. Local results on 202
 
 | Check | Result |
 | --- | --- |
-| `uv sync --locked` | Installed the locked environment |
+| `uv sync --locked` | Resolved 38 packages and checked 36 in the locked environment |
 | `uv run pytest` | 144 passed, including the 12 offline home-appliance cases |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 24 source files |
