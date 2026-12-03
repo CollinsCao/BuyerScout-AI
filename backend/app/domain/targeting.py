@@ -491,4 +491,3 @@ def _provenance() -> Provenance:
         schema_version="1",
         analysis_source="fake_provider",
     )
-
