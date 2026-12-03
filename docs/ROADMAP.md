@@ -1,7 +1,7 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 1 is merged. Phase 2 is implemented and awaiting review.
-Last updated: 2026-12-02.
+Status: Phase 2 is merged. Phase 3 is implemented and awaiting review.
+Last updated: 2026-12-03.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
@@ -61,6 +61,8 @@ Acceptance criteria:
 8. The test process makes no outbound network calls. Output from the fake provider is labeled `fake_provider`.
 
 ## Phase 3 — Provider ports and safe fetch
+
+Plan: [plans/phase-03-provider-ports.md](plans/phase-03-provider-ports.md).
 
 Acceptance criteria:
 
@@ -167,6 +169,6 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 
 ## Unresolved blockers
 
-- The API image has not been built, and a live PostgreSQL connection has not been opened.
+- The API image was built and smoke-tested on 2026-12-03. A live PostgreSQL connection has not been opened.
 - Tavily, Firecrawl, SAM.gov, and Anthropic endpoint details, quotas, and prices were not re-verified on 2026-12-01.
 - No decision has been made to spend provider credits.

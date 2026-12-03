@@ -1,6 +1,6 @@
 # Phase 2 — Product intelligence and ICP generation
 
-Status: Implemented on 2026-12-02. Awaiting review. Do not start company discovery.
+Status: Merged on 2026-12-03. Do not start company discovery from this plan.
 Last updated: 2026-12-02.
 
 Decision record: [../adr/003-home-appliances-and-phase-2.md](../adr/003-home-appliances-and-phase-2.md).
