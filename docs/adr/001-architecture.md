@@ -1,6 +1,6 @@
 # ADR 001 — Modular monolith and explicit research workflow
 
-Status: Accepted for planning on 2026-12-01
+Status: Accepted for planning on 2026-12-01. The first-industry choice is superseded by [003-home-appliances-and-phase-2.md](003-home-appliances-and-phase-2.md).
 Scope: Phase 0 baseline. Implementation must follow this decision until a later ADR supersedes it.
 
 ## Context

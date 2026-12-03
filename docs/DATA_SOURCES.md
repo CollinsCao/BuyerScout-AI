@@ -12,7 +12,7 @@ This document separates source roles from vendor behavior that still has to be c
 | Search API, planned adapter Tavily | Discover public pages and candidate companies | Verifying a material claim from a snippet alone |
 | Direct public HTTP fetch | Read allowed public pages with the project URL policy | Login-gated, denied, or denylisted hosts |
 | Rendered-page API, planned adapter Firecrawl | Read pages that the direct fetcher cannot represent as text | Bypassing access controls, and as a silent fallback that ignores the URL policy |
-| SAM.gov | Federal procurement signals and federal buyer evidence | A general directory of parking operators, distributors, or property owners |
+| SAM.gov | Federal procurement signals and federal buyer evidence | A general directory of appliance importers, distributors, or retailers |
 | Public company websites | Business description, geography, products, and public business contacts | Private personal contact details |
 | Anthropic Claude | Structured language understanding | Scoring, dedup, URL approval, and qualification |
 | Industry pack | Roles, keywords, exclusions, and characteristic ids | Evidence about a real company |
@@ -26,7 +26,7 @@ These constraints come from the product and from stable public facts. They do no
 
 - The MVP geography is the United States. A company needs evidenced U.S. presence.
 - SAM.gov is the U.S. federal procurement system. Federal opportunities are in scope for buying signals. State, city, university, and private procurement portals are not implied by a SAM.gov integration.
-- Commercial parking operators, property managers, and integrators will usually be found through public web pages, not through SAM.gov.
+- Appliance importers, distributors, retailers, and foodservice dealers will usually be found through public web pages, not through SAM.gov.
 - Pages retrieved from the public web are untrusted input.
 - Search snippets can justify why a URL was opened. Verification requires a page extract or a procurement notice.
 - LinkedIn, Facebook, Instagram, X, and Twitter pages are not fetched. A search result may store those URLs as unfetched references.

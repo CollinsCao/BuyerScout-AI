@@ -2,15 +2,15 @@
 
 BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platform for international manufacturers. A user describes a product, a U.S. geography, buyer categories, and preferred company characteristics. The system discovers real U.S. companies from public sources, researches them, verifies evidence, classifies commercial roles, detects purchasing signals, and ranks qualified prospects.
 
-The first industry is Smart Parking and Mobility Infrastructure. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
+The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 1 provides a local FastAPI foundation. Buyer discovery, research, and ranking are not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. It uses a fake provider. Buyer discovery, company research, and ranking are not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 1 foundation on `feat/phase-01-foundation` |
+| Phase | 2 product intelligence on `feat/phase-02-product-intelligence` |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -50,13 +50,15 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/SECURITY.md](docs/SECURITY.md) | Security, privacy, and cost controls |
 | [docs/adr/001-architecture.md](docs/adr/001-architecture.md) | Modular monolith decision |
 | [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md) | Identity, freshness, and configurable scoring |
+| [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md) | First industry and Phase 2 scope |
 | [docs/plans/phase-01-foundation.md](docs/plans/phase-01-foundation.md) | Phase 1 implementation plan |
+| [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md) | Phase 2 implementation plan |
 
 ## Architecture in brief
 
 BuyerScout AI is a modular monolith. One FastAPI application hosts the HTTP API, one LangGraph workflow, provider adapters, and PostgreSQL persistence. Deterministic code handles validation, filtering, deduplication, scoring, and business rules. The LLM is used only for language understanding and structured extraction. Redis, Celery, pgvector, and AWS are deferred until a later decision record shows they are necessary.
 
-The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision records are [docs/adr/001-architecture.md](docs/adr/001-architecture.md) and [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
+The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision records are [docs/adr/001-architecture.md](docs/adr/001-architecture.md), [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md), and [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md).
 
 ## Run the Phase 1 checks
 
@@ -94,6 +96,22 @@ Local results on 2026-12-02, Python 3.12.16 and uv 0.13.10, after the install ch
 | `GET /ready` with no database URL | HTTP 503 `{"status":"unavailable","database":"not_configured"}` |
 
 The Docker image was not built, and a live PostgreSQL connection was not opened. `GET /ready` returns `database: ok` only after a real probe succeeds.
+
+## Phase 2 product intelligence
+
+`POST /api/v1/product-intelligence` returns a product profile, an ideal customer profile, and a search plan. The response `analysis_source` is `fake_provider`. That is offline fixture behavior, not a live model analysis. The route does not discover companies.
+
+From `backend/`, the same four commands cover Phase 1 and Phase 2. Local results on 2026-12-02, after this phase:
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Installed the locked environment, including PyYAML |
+| `uv run pytest` | 50 passed, including 12 offline home-appliance cases |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 16 source files |
+| `git diff --check` | No whitespace errors |
+
+The 12 evaluation cases are fixture checks. They are not a precision, recall, or live-model accuracy result. No paid API was called.
 
 Start the API locally with:
 

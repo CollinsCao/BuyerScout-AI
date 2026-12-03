@@ -1,7 +1,7 @@
 # BuyerScout AI — Architecture
 
-Status: Phase 0 planning baseline.
-Last updated: 2026-12-01.
+Status: Phase 2 contracts added. Company discovery is not implemented.
+Last updated: 2026-12-02.
 Decision record: [adr/001-architecture.md](adr/001-architecture.md).
 
 This document is the single source for data contracts, score weights, budgets, and API shapes. Other documents point here instead of restating those tables.
@@ -69,7 +69,7 @@ Module rules:
 - `domain` owns deduplication, qualification, URL policy, and the ranking engine. The engine reads weights and thresholds from the active industry pack.
 - `providers` implements ports. Live adapters are constructed only when live mode is enabled.
 - `persistence` owns SQLAlchemy models and transactions.
-- `industry` loads and validates packs. It does not special-case `smart_parking` in Python.
+- `industry` loads and validates packs. It does not special-case `home_appliances` in Python.
 
 ## 3. Repository layout
 
@@ -97,7 +97,7 @@ BuyerScout AI/
       industry/
     tests/
   frontend/
-  config/industries/smart_parking.yaml
+  config/industries/home_appliances.yaml
   docs/
 ```
 
@@ -170,7 +170,7 @@ The graph state is a typed object. Fields are ids and small structures. Raw page
 | Field | Meaning |
 | --- | --- |
 | `run_id` | Research run id |
-| `industry_id` | Pack id, initially `smart_parking` |
+| `industry_id` | Pack id, initially `home_appliances` |
 | `pack_hash` | Hash of the pack used for the run |
 | `user_input` | Validated run request |
 | `product_profile_id` | Stored profile, empty until node 1 succeeds |
@@ -291,7 +291,7 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 
 ## 10. Scoring
 
-The ranking engine is industry-agnostic. It loads weights, component point tables, signal caps, and the qualification threshold from the versioned industry pack used for the run. It does not embed Smart Parking numbers in code. The tables in this section are the initial `smart_parking` pack values.
+The ranking engine is industry-agnostic. It loads weights, component point tables, signal caps, and the qualification threshold from the versioned industry pack used for the run. It does not embed industry numbers in code. The tables in this section are the initial weights carried by `home_appliances`. Phase 2 stores them and does not rank companies.
 
 Component maximums for that pack:
 
@@ -364,7 +364,7 @@ Start at 0 and add points, with a cap of 10:
 
 A run-company is `qualified` only when all of the following are true:
 
-- The unrounded normalized score is at least the pack's `qualification_threshold`. For the initial Smart Parking pack that threshold is 60. Display rounding cannot change qualification.
+- The unrounded normalized score is at least the pack's `qualification_threshold`. For the initial home appliances pack that threshold is 60. Display rounding cannot change qualification.
 - Product relevance points are greater than 0.
 - At least one buyer-compatible role is verified.
 - At least one verified claim cites `page_extract` or `procurement_notice` evidence.
@@ -374,30 +374,33 @@ A competitor-only company is `rejected`. Every other failed gate is `unqualified
 
 ## 11. Industry configuration
 
-Packs are YAML files under `config/industries/`. The loader validates them with the generic schema. `smart_parking` is the only pack in the MVP. The API refuses a request for an unknown pack.
+Packs are YAML files under `config/industries/`. The loader validates them with the generic schema. `home_appliances` is the only pack in the MVP. The API refuses a request for an unknown pack.
 
 Required pack fields:
 
 ```yaml
-id: smart_parking
-display_name: Smart Parking and Mobility Infrastructure
+id: home_appliances
+display_name: Home Appliances and Commercial Kitchen Equipment
 version: 1
 roles:
-  - id: parking_operator
-    label: Parking Operator
+  - id: importer
+    label: Importer
     buyer_compatible: true
-products:
-  examples:
-    - License plate recognition systems
+    description: Buys goods abroad and brings them into the United States.
+product_categories:
+  - id: residential_dishwashers
+    label: Residential dishwashers
+    terms:
+      - residential dishwashers
 characteristics:
-  - id: operates_parking_facilities
-    label: Operates parking facilities
+  - id: imports_goods
+    label: Imports goods into the United States
 exclusions:
   - id: job_board
     description: Employment or recruiting pages
 search:
   query_templates:
-    - "{product} parking operator {geography}"
+    - "{product} {role} {geography}"
   negative_keywords:
     - careers
 signals:
@@ -423,7 +426,7 @@ freshness_policy:
   expires: false
 ```
 
-The real Smart Parking pack will include every role in the PRD. The block above is a schema illustration, not the shipped file. Optional `reference_domains` may be present and empty. A reference domain is a hint and cannot assign `competitor` or any other role without evidence.
+The shipped pack is `config/industries/home_appliances.yaml`. It includes every role in the PRD. The block above is a schema illustration. Optional `reference_domains` may be present and empty. A reference domain is a hint and cannot assign `competitor` or any other role without evidence.
 
 Requests may use characteristic ids from the pack only. Unknown buyer categories and unknown characteristic ids are validation errors.
 
@@ -460,6 +463,21 @@ Base URL is local. The Phase 1 process binds to `127.0.0.1:8000` by default. The
 
 Health never opens a database connection and never calls a provider.
 
+### Phase 2
+
+`POST /api/v1/product-intelligence` accepts a product description and targeting preferences. It returns a product profile, an ideal customer profile, and a search plan. The response field `analysis_source` is `fake_provider` for this phase. That output is not a live model analysis.
+
+```json
+{
+  "industry_id": "home_appliances",
+  "product_description": "Residential dishwashers for export to importers in California.",
+  "geography": {"country": "US", "regions": ["CA"]},
+  "buyer_categories": ["importer"]
+}
+```
+
+`geography.country` must be `US`. `product_description` is 20 to 5,000 characters. Empty `buyer_categories` means all buyer-compatible roles in the pack. Unknown industries return HTTP 404 and `industry_not_found`. Invalid input returns HTTP 400 and `validation_error`. The error document is the object defined below. This route does not create a research run and does not search the web.
+
 ### Phase 6 API
 
 Phase 6 serves these routes. Unknown industries use HTTP 404 and the error code `industry_not_found`.
@@ -480,12 +498,12 @@ Create request:
 
 ```json
 {
-  "industry_id": "smart_parking",
-  "product_description": "License plate recognition for commercial garages",
+  "industry_id": "home_appliances",
+  "product_description": "Residential dishwashers for export to importers in California.",
   "target_geography": {"country": "US", "regions": ["CA"]},
-  "buyer_categories": ["parking_operator"],
+  "buyer_categories": ["importer"],
   "company_characteristics": {
-    "attributes": [{"name": "operates_parking_facilities", "value": "true"}]
+    "attributes": [{"name": "imports_goods", "value": "true"}]
   }
 }
 ```

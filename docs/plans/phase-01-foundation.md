@@ -1,6 +1,6 @@
 # Phase 1 — Foundation
 
-Status: Review fixes applied on 2026-12-02. Awaiting merge.
+Status: Merged to main on 2026-12-02.
 Last updated: 2026-12-02.
 
 ## Goal

@@ -43,7 +43,7 @@ Response bodies are capped at 1,000,000 bytes. Timeouts and attempt limits are t
 
 ## Untrusted content
 
-Fetched HTML and vendor snippets are data. The workflow may send a bounded excerpt to the LLM only inside the user content for a named extraction task. Extraction output is JSON validated by a schema. A URL in that output is kept only when the run retrieved it. Instructions found in a page cannot change budgets, tools, prompts, or which company is qualified.
+Fetched HTML, vendor snippets, and operator product descriptions are data. The workflow may send a bounded excerpt to the LLM only inside the user content for a named extraction task. Extraction output is JSON validated by a schema. A URL in that output is kept only when the run retrieved it. Instructions found in a page or in a product description cannot change geography, buyer roles, budgets, tools, prompts, or which company is qualified. Phase 2 enforces that boundary before any page is fetched.
 
 Info logs record host, status, byte length, and content hash. They do not record raw page bodies.
 
