@@ -1,9 +1,13 @@
 """Bounded retries. Permanent statuses and policy errors are not retried.
 
-Each attempt reserves one budget unit. A retry is another attempt and is not
-refunded. When Retry-After is present, the wait is capped at 30 seconds and
-is skipped when it does not fit the remaining deadline. The offline default
-jitter is supplied by the caller; tests pass a zero jitter and a fake sleep.
+Each attempt reserves one budget unit. A started attempt is settled exactly
+once, including cancellation and unexpected exceptions, and is not refunded.
+Cancellation is not turned into another try. When Retry-After is present, the
+wait is capped at 30 seconds and is skipped when it does not fit the remaining
+deadline. A deadline that has already passed does not start an attempt.
+`with_timeout` is the per-request limit and is separate from that deadline.
+The offline default jitter is supplied by the caller; tests pass a zero jitter
+and a fake sleep.
 """
 
 from __future__ import annotations
@@ -57,12 +61,20 @@ async def call_with_retry[T](
     """Run an operation until it succeeds, the budget ends, or retries stop."""
     last_error: ProviderError | None = None
     for attempt in range(1, policy.max_attempts + 1):
+        if deadline is not None and clock.monotonic() >= deadline:
+            message = "run deadline exceeded"
+            raise ProviderError(message, code="budget_exhausted")
         reservation = await budget.reserve(budget_operation)
-        await budget.start(reservation)
+        try:
+            await budget.start(reservation)
+        except BaseException:
+            # start() did not finish, so this hold is not an attempt.
+            await asyncio.shield(budget.release(reservation))
+            raise
         try:
             result = await operation(attempt)
         except ProviderError as exc:
-            await budget.fail(budget_operation)
+            await _settle_failure(budget, budget_operation)
             last_error = exc
             if not _should_retry(exc, attempt, policy):
                 raise
@@ -71,7 +83,10 @@ async def call_with_retry[T](
                 raise
             await sleep(delay)
             continue
-        await budget.succeed(budget_operation)
+        except BaseException:
+            await _settle_failure(budget, budget_operation)
+            raise
+        await _settle_success(budget, budget_operation)
         return result
     if last_error is None:
         message = "provider failed"
@@ -89,6 +104,16 @@ async def with_timeout[T](awaitable: Awaitable[T], timeout: float) -> T:
     except TimeoutError as exc:
         message = "provider timed out"
         raise ProviderError(message, code="provider_timeout", retryable=True) from exc
+
+
+async def _settle_failure(budget: BudgetLedger, operation: str) -> None:
+    """Record one failed attempt even if the surrounding task is cancelling."""
+    await asyncio.shield(budget.fail(operation))
+
+
+async def _settle_success(budget: BudgetLedger, operation: str) -> None:
+    """Record one successful attempt even if the surrounding task is cancelling."""
+    await asyncio.shield(budget.succeed(operation))
 
 
 def _should_retry(exc: ProviderError, attempt: int, policy: RequestPolicy) -> bool:

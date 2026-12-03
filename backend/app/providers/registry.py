@@ -3,6 +3,11 @@
 Live mode does not construct an adapter and does not fall back to a fake.
 Fake providers are used only when live mode is off. This module does not import
 a vendor SDK.
+
+Each research run gets its own budget ledger from `open_run`. Concurrent calls
+on that run share the ledger. Another run does not. Per-request timeouts stay
+on the request. The run deadline is the separate monotonic ceiling from
+`max_runtime_seconds`.
 """
 
 from __future__ import annotations
@@ -11,11 +16,13 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Literal
 
 from app.core.config import Settings
 from app.core.logging import log_provider_operation
-from app.providers.budget import BudgetLedger
+from app.providers.budget import BudgetLedger, BudgetLimits
 from app.providers.contracts import (
+    ConnectionTarget,
     FetchRequest,
     FetchResponse,
     PageFetchProvider,
@@ -36,7 +43,12 @@ from app.providers.fakes import (
 from app.providers.llm import FakeLlmProvider, LlmProvider
 from app.providers.policy import RequestPolicy, content_exceeds, media_type_allowed
 from app.providers.retry import Clock, SystemClock, call_with_retry, with_timeout
-from app.providers.url_policy import ExampleDnsResolver, UrlPolicy, resolve_redirect
+from app.providers.url_policy import (
+    ExampleDnsResolver,
+    UrlPolicy,
+    ValidatedTarget,
+    resolve_redirect,
+)
 
 logger = logging.getLogger("buyerscout.providers")
 _LIVE_NAMES = {"tavily", "firecrawl", "sam_gov", "sam.gov", "anthropic"}
@@ -44,7 +56,7 @@ _REDIRECTS = {301, 302, 303, 307, 308}
 
 
 class ProviderRegistry:
-    """Explicit fake providers, URL policy, and the run budget."""
+    """Explicit fake providers and the factory for one run's budget."""
 
     def __init__(
         self,
@@ -55,7 +67,7 @@ class ProviderRegistry:
         llm: LlmProvider,
         url_policy: UrlPolicy,
         request_policy: RequestPolicy,
-        budget: BudgetLedger,
+        limits: BudgetLimits,
         clock: Clock,
         sleep: Callable[[float], Awaitable[None]],
         jitter: Callable[[], float],
@@ -66,7 +78,7 @@ class ProviderRegistry:
         self.llm = llm
         self.url_policy = url_policy
         self.request_policy = request_policy
-        self.budget = budget
+        self.limits = limits
         self.clock = clock
         self.sleep = sleep
         self.jitter = jitter
@@ -88,52 +100,89 @@ class ProviderRegistry:
             raise ProviderError(message, code="validation_error")
         return known[name]
 
+    def open_run(
+        self,
+        run_id: str,
+        *,
+        limits: BudgetLimits | None = None,
+        deadline: float | None = None,
+    ) -> ProviderRun:
+        """Create one independent run. Reuse the result for that run's calls."""
+        if run_id.strip() == "" or len(run_id) > 80:
+            message = "run id is invalid"
+            raise ProviderError(message, code="validation_error")
+        budget = BudgetLedger(limits or self.limits)
+        ceiling = self.clock.monotonic() + budget.limits.max_runtime_seconds
+        resolved_deadline = ceiling if deadline is None or deadline > ceiling else deadline
+        return ProviderRun(self, run_id, budget, resolved_deadline)
+
+
+class ProviderRun:
+    """One research run: its ledger, its deadline, and the shared providers."""
+
+    def __init__(
+        self,
+        registry: ProviderRegistry,
+        run_id: str,
+        budget: BudgetLedger,
+        deadline: float,
+    ) -> None:
+        self._registry = registry
+        self.run_id = run_id
+        self.budget = budget
+        self.deadline = deadline
+
     async def search(self, request: SearchRequest) -> SearchResponse:
         """Search with the configured provider and consume one attempt per try."""
-        if request.limit > self.request_policy.max_results_per_query:
+        if request.limit > self._registry.request_policy.max_results_per_query:
             message = "search limit exceeds the configured maximum"
             raise ProviderError(message, code="validation_error")
 
         async def invoke(_attempt: int) -> SearchResponse:
             return await with_timeout(
-                self.search_provider.search(request),
+                self._registry.search_provider.search(request),
                 request.timeout_seconds,
             )
 
-        return await self._run("search", "fake_search", request.run_id, None, invoke)
+        return await self._run("search", "fake_search", None, invoke)
 
-    async def fetch(self, url: str, *, run_id: str | None = None) -> FetchResponse:
-        """Validate every hop, then fetch. A blocked URL does not call the adapter."""
+    async def fetch(self, url: str) -> FetchResponse:
+        """Validate every hop, pin it, then fetch. A blocked URL is not fetched."""
         hops: list[RedirectHop] = []
         current = url
-        for hop in range(self.request_policy.max_redirects + 1):
-            target = self.url_policy.validate(current)
+        policy = self._registry.request_policy
+        for hop in range(policy.max_redirects + 1):
+            target = self._registry.url_policy.validate(current)
             request = FetchRequest(
                 url=target.url,
-                timeout_seconds=self.request_policy.read_timeout_seconds,
-                max_bytes=self.request_policy.max_response_bytes,
-                run_id=run_id,
+                timeout_seconds=policy.read_timeout_seconds,
+                max_bytes=policy.max_response_bytes,
+                run_id=self.run_id,
+                connection=_connection_target(target),
             )
 
-            async def invoke(_attempt: int, fetch_request: FetchRequest = request) -> FetchResponse:
+            async def invoke(
+                _attempt: int,
+                fetch_request: FetchRequest = request,
+            ) -> FetchResponse:
                 return await with_timeout(
-                    self.fetch_provider.fetch(fetch_request),
+                    self._registry.fetch_provider.fetch(fetch_request),
                     fetch_request.timeout_seconds,
                 )
 
-            response = await self._run("fetch", "fake_fetch", run_id, target.host, invoke)
+            response = await self._run("fetch", "fake_fetch", target.host, invoke)
             if response.http_status in _REDIRECTS and response.location:
-                if hop == self.request_policy.max_redirects:
+                if hop == policy.max_redirects:
                     message = "redirect limit exceeded"
                     raise ProviderError(message, code="fetch_blocked")
                 hops.append(RedirectHop(status_code=response.http_status, url=response.final_url))
                 current = resolve_redirect(target.url, response.location)
                 continue
-            allowed = self.request_policy.allowed_content_types
+            allowed = policy.allowed_content_types
             if not media_type_allowed(response.content_type, allowed):
                 message = "content type is not allowed"
                 raise ProviderError(message, code="fetch_blocked")
-            if content_exceeds(response.content, self.request_policy.max_response_bytes):
+            if content_exceeds(response.content, policy.max_response_bytes):
                 message = "response exceeds the size limit"
                 raise ProviderError(message, code="fetch_blocked")
             return response.model_copy(update={"redirects": hops, "requested_url": url})
@@ -145,40 +194,50 @@ class ProviderRegistry:
 
         async def invoke(_attempt: int) -> ProcurementResponse:
             return await with_timeout(
-                self.procurement_provider.search_opportunities(request),
+                self._registry.procurement_provider.search_opportunities(request),
                 request.timeout_seconds,
             )
 
-        return await self._run(
-            "procurement",
-            "fake_procurement",
-            request.run_id,
-            None,
-            invoke,
-        )
+        return await self._run("procurement", "fake_procurement", None, invoke)
 
     async def _run[T](
         self,
         operation: str,
         provider: str,
-        run_id: str | None,
         host: str | None,
         invoke: Callable[[int], Awaitable[T]],
     ) -> T:
-        started = self.clock.monotonic()
+        started = self._registry.clock.monotonic()
+        attempt_number = 0
+
+        async def tracked(attempt: int) -> T:
+            nonlocal attempt_number
+            attempt_number = attempt
+            return await invoke(attempt)
+
         try:
             result = await call_with_retry(
-                invoke,
-                policy=self.request_policy,
+                tracked,
+                policy=self._registry.request_policy,
                 budget=self.budget,
                 budget_operation=operation,
-                clock=self.clock,
-                sleep=self.sleep,
-                jitter=self.jitter,
-                deadline=None,
+                clock=self._registry.clock,
+                sleep=self._registry.sleep,
+                jitter=self._registry.jitter,
+                deadline=self.deadline,
             )
         except ProviderError as exc:
-            self._log(provider, operation, _outcome(exc), started, run_id, host, None, None)
+            if attempt_number:
+                self._log(
+                    provider,
+                    operation,
+                    _outcome(exc),
+                    started,
+                    host,
+                    None,
+                    None,
+                    attempt_number,
+                )
             raise
         status = getattr(result, "http_status", None)
         body = getattr(result, "content", None)
@@ -187,10 +246,10 @@ class ProviderRegistry:
             operation,
             "ok",
             started,
-            run_id,
             host,
             status if isinstance(status, int) else None,
             body if isinstance(body, str) else None,
+            attempt_number,
         )
         return result
 
@@ -200,12 +259,12 @@ class ProviderRegistry:
         operation: str,
         outcome: str,
         started: float,
-        run_id: str | None,
         host: str | None,
         http_status: int | None,
         content: str | None,
+        attempt: int,
     ) -> None:
-        duration_ms = max(int((self.clock.monotonic() - started) * 1000), 0)
+        duration_ms = max(int((self._registry.clock.monotonic() - started) * 1000), 0)
         byte_length = None
         content_hash = None
         if content is not None:
@@ -217,10 +276,10 @@ class ProviderRegistry:
             provider=provider,
             operation=operation,
             outcome=outcome,
-            attempt=self.budget.attempted[operation],
+            attempt=attempt,
             budget_consumed=self.budget.attempted[operation],
             duration_ms=duration_ms,
-            run_id=run_id,
+            run_id=self.run_id,
             host=host,
             http_status=http_status,
             byte_length=byte_length,
@@ -238,7 +297,7 @@ def build_providers(
     search_factory: Callable[[], SearchProvider] | None = None,
     url_policy: UrlPolicy | None = None,
     request_policy: RequestPolicy | None = None,
-    budget: BudgetLedger | None = None,
+    limits: BudgetLimits | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
     jitter: Callable[[], float] | None = None,
     clock: Clock | None = None,
@@ -257,10 +316,29 @@ def build_providers(
         llm=llm if llm is not None else FakeLlmProvider(),
         url_policy=url_policy if url_policy is not None else UrlPolicy(ExampleDnsResolver()),
         request_policy=request_policy if request_policy is not None else RequestPolicy(),
-        budget=budget if budget is not None else BudgetLedger(),
+        limits=limits if limits is not None else BudgetLimits(),
         clock=clock if clock is not None else SystemClock(),
         sleep=sleep if sleep is not None else asyncio.sleep,
         jitter=jitter if jitter is not None else _no_jitter,
+    )
+
+
+def _connection_target(target: ValidatedTarget) -> ConnectionTarget:
+    """Copy one validated hop into the immutable target the adapter receives."""
+    scheme: Literal["http", "https"]
+    if target.scheme == "http":
+        scheme = "http"
+    elif target.scheme == "https":
+        scheme = "https"
+    else:
+        message = "URL scheme is not allowed"
+        raise ProviderError(message, code="fetch_blocked")
+    return ConnectionTarget(
+        url=target.url,
+        scheme=scheme,
+        host=target.host,
+        port=target.port,
+        pinned_addresses=tuple(target.pinned_addresses),
     )
 
 

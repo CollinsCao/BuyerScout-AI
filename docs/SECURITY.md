@@ -43,7 +43,7 @@ Response bodies are capped at 1,000,000 bytes. URLs longer than 2,048 characters
 
 Phase 3 checks the URL before a fake fetch adapter is called. The check covers the scheme, embedded credentials, malformed hosts, decimal, octal, and hexadecimal IPv4 literals, IPv4-mapped and compatible IPv6 forms, NAT64 prefixes, loopback, private, shared (including carrier-grade NAT), link-local, multicast, reserved, and other non-global addresses, metadata hostnames, and the denylist. Every redirect is checked again. Python 3.12 does not mark `100.64.0.0/10` as private, so the policy blocks that network explicitly and also requires a global unicast address.
 
-Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. `ValidatedTarget.pinned_addresses` is the address set for that one check. This phase does not open the connection, so it does not by itself stop a DNS rebinding window between check and connect.
+Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses. This phase does not open the connection, so it does not by itself stop a DNS rebinding window between check and connect. Passing the pin to the adapter does not close that window.
 
 A future live transport must bind the check to the socket:
 

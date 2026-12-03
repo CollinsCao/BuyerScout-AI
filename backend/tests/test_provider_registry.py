@@ -55,12 +55,13 @@ def test_missing_and_live_provider_names_fail_closed() -> None:
 async def test_default_registry_searches_with_the_fake_provider() -> None:
     search = FakeSearchProvider(scenario="success")
     registry = build_providers(Settings(), search=search)
-    response = await registry.search(_search())
+    run = registry.open_run("run-1")
+    response = await run.search(_search())
 
     assert response.provider_mode == "fake"
     assert response.provider == "fake_search"
-    assert registry.budget.attempted["search"] == 1
-    assert registry.budget.succeeded["search"] == 1
+    assert run.budget.attempted["search"] == 1
+    assert run.budget.succeeded["search"] == 1
     assert search.calls[0].run_id == "run-1"
 
 
@@ -68,13 +69,14 @@ async def test_default_registry_searches_with_the_fake_provider() -> None:
 async def test_blocked_url_never_calls_the_fetch_provider() -> None:
     fetch = FakePageFetchProvider(scenario="success")
     registry = build_providers(Settings(), fetch=fetch)
+    run = registry.open_run("run-1")
 
     with pytest.raises(ProviderError) as captured:
-        await registry.fetch("http://169.254.169.254/latest/meta-data/", run_id="run-1")
+        await run.fetch("http://169.254.169.254/latest/meta-data/")
 
     assert captured.value.code == "fetch_blocked"
     assert fetch.calls == []
-    assert registry.budget.attempted["fetch"] == 0
+    assert run.budget.attempted["fetch"] == 0
 
 
 @pytest.mark.asyncio
@@ -86,17 +88,18 @@ async def test_denylist_and_unsafe_redirect_stop_before_the_next_fetch() -> None
         url_policy=UrlPolicy(ScriptedResolver({"buyer.example": ["1.1.1.1"]})),
     )
 
+    run = registry.open_run("run-2")
     with pytest.raises(ProviderError) as denied:
-        await registry.fetch("https://www.linkedin.com/company/example", run_id="run-2")
+        await run.fetch("https://www.linkedin.com/company/example")
     assert denied.value.code == "fetch_blocked"
     assert fetch.calls == []
 
     with pytest.raises(ProviderError) as redirected:
-        await registry.fetch("https://buyer.example/start", run_id="run-2")
+        await run.fetch("https://buyer.example/start")
 
     assert redirected.value.code == "fetch_blocked"
     assert len(fetch.calls) == 1
-    assert registry.budget.attempted["fetch"] == 1
+    assert run.budget.attempted["fetch"] == 1
 
 
 @pytest.mark.asyncio
@@ -107,7 +110,8 @@ async def test_successful_redirect_is_followed_only_after_each_target_is_validat
         fetch=fetch,
         url_policy=UrlPolicy(ScriptedResolver({"buyer.example": ["1.1.1.1"]})),
     )
-    response = await registry.fetch("https://buyer.example/start", run_id="run-3")
+    run = registry.open_run("run-3")
+    response = await run.fetch("https://buyer.example/start")
 
     assert [call.url for call in fetch.calls] == [
         "https://buyer.example/start",
@@ -118,8 +122,8 @@ async def test_successful_redirect_is_followed_only_after_each_target_is_validat
     assert response.http_status == 200
     assert response.provider_mode == "fake"
     assert [hop.url for hop in response.redirects] == ["https://buyer.example/start"]
-    assert registry.budget.attempted["fetch"] == 2
-    assert registry.budget.succeeded["fetch"] == 2
+    assert run.budget.attempted["fetch"] == 2
+    assert run.budget.succeeded["fetch"] == 2
 
 
 @pytest.mark.asyncio
@@ -132,7 +136,7 @@ async def test_unsupported_type_and_oversized_body_are_not_retried() -> None:
         url_policy=UrlPolicy(ScriptedResolver({"buyer.example": ["1.1.1.1"]})),
     )
     with pytest.raises(ProviderError) as unsupported:
-        await registry.fetch("https://buyer.example/file", run_id="run-4")
+        await registry.open_run("run-4").fetch("https://buyer.example/file")
     assert unsupported.value.code == "fetch_blocked"
     assert len(fetch.calls) == 1
 
@@ -144,7 +148,7 @@ async def test_unsupported_type_and_oversized_body_are_not_retried() -> None:
         url_policy=UrlPolicy(ScriptedResolver({"buyer.example": ["1.1.1.1"]})),
     )
     with pytest.raises(ProviderError) as too_big:
-        await registry.fetch("https://buyer.example/file", run_id="run-4")
+        await registry.open_run("run-4").fetch("https://buyer.example/file")
 
     assert too_big.value.code == "fetch_blocked"
     assert len(oversized.calls) == 1
@@ -154,19 +158,20 @@ async def test_unsupported_type_and_oversized_body_are_not_retried() -> None:
 async def test_procurement_empty_and_success_stay_on_the_fake_provider() -> None:
     procurement = FakeProcurementProvider(scenario="success")
     registry = build_providers(Settings(), procurement=procurement)
-    found = await registry.search_opportunities(
+    run = registry.open_run("run-5")
+    found = await run.search_opportunities(
         ProcurementRequest(query="dishwasher", limit=5, timeout_seconds=5, run_id="run-5")
     )
     empty_provider = FakeProcurementProvider(scenario="empty")
     empty_registry = build_providers(Settings(), procurement=empty_provider)
-    empty = await empty_registry.search_opportunities(
+    empty = await empty_registry.open_run("run-6").search_opportunities(
         ProcurementRequest(query="dishwasher", limit=5, timeout_seconds=5)
     )
 
     assert found.provider_mode == "fake"
     assert found.notices[0].url == "https://sam.example/notice/1"
     assert empty.notices == []
-    assert registry.budget.attempted["procurement"] == 1
+    assert run.budget.attempted["procurement"] == 1
 
 
 def test_app_startup_rejects_live_mode_without_a_socket(monkeypatch: pytest.MonkeyPatch) -> None:

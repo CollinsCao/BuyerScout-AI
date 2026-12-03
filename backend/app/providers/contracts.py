@@ -5,6 +5,7 @@ Fake results use provider_mode "fake". This phase has no live result label.
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import date, datetime
 from typing import Literal, Protocol
 from urllib.parse import urlsplit
@@ -84,8 +85,36 @@ class RedirectHop(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
 
 
+class ConnectionTarget(BaseModel):
+    """Immutable peer for one future connection.
+
+    `host` is the original hostname for the Host header and TLS server name.
+    `pinned_addresses` are the only addresses that connection may use.
+    This object does not open a socket and is not complete SSRF protection.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    url: str = Field(min_length=1, max_length=2048)
+    scheme: Literal["http", "https"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int = Field(ge=1, le=65535)
+    pinned_addresses: tuple[str, ...] = Field(min_length=1)
+
+    @field_validator("pinned_addresses")
+    @classmethod
+    def addresses_are_ip_literals(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for item in value:
+            try:
+                ipaddress.ip_address(item)
+            except ValueError as exc:
+                message = "pinned address must be an IP literal"
+                raise ValueError(message) from exc
+        return value
+
+
 class FetchRequest(BaseModel):
-    """One page fetch. The caller must already have accepted the URL."""
+    """One page fetch. The composition root supplies the pinned connection."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -93,6 +122,7 @@ class FetchRequest(BaseModel):
     timeout_seconds: float = Field(gt=0, le=20)
     max_bytes: int = Field(ge=1, le=1_000_000)
     run_id: str | None = Field(default=None, max_length=80)
+    connection: ConnectionTarget | None = None
 
 
 class FetchResponse(BaseModel):

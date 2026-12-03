@@ -171,3 +171,159 @@ async def test_with_timeout_cancels_a_slow_operation() -> None:
 
     assert captured.value.code == "provider_timeout"
     assert captured.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_unexpected_exceptions_settle_the_started_attempt_once() -> None:
+    ledger = BudgetLedger()
+    calls = 0
+
+    async def operation(_attempt: int) -> str:
+        nonlocal calls
+        calls += 1
+        message = "provider bug"
+        raise RuntimeError(message)
+
+    with pytest.raises(RuntimeError, match="provider bug"):
+        await call_with_retry(
+            operation,
+            policy=_policy(),
+            budget=ledger,
+            budget_operation="search",
+            clock=ManualClock(),
+            sleep=_unused_sleep,
+            jitter=lambda: 0.0,
+            deadline=None,
+        )
+
+    assert calls == 1
+    assert ledger.reserved["search"] == 0
+    assert ledger.attempted["search"] == 1
+    assert ledger.failed["search"] == 1
+    assert ledger.succeeded["search"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cancellation_settles_the_started_attempt_and_does_not_retry() -> None:
+    ledger = BudgetLedger()
+    calls = 0
+
+    async def operation(_attempt: int) -> str:
+        nonlocal calls
+        calls += 1
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await call_with_retry(
+            operation,
+            policy=_policy(),
+            budget=ledger,
+            budget_operation="search",
+            clock=ManualClock(),
+            sleep=_unused_sleep,
+            jitter=lambda: 0.0,
+            deadline=None,
+        )
+
+    assert calls == 1
+    assert ledger.reserved["search"] == 0
+    assert ledger.attempted["search"] == 1
+    assert ledger.failed["search"] == 1
+    assert ledger.succeeded["search"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelling_the_task_after_start_is_not_retried_or_refunded() -> None:
+    ledger = BudgetLedger()
+    started = asyncio.Event()
+
+    async def operation(_attempt: int) -> str:
+        started.set()
+        await asyncio.Event().wait()
+        return "late"
+
+    task = asyncio.create_task(
+        call_with_retry(
+            operation,
+            policy=_policy(),
+            budget=ledger,
+            budget_operation="fetch",
+            clock=ManualClock(),
+            sleep=_unused_sleep,
+            jitter=lambda: 0.0,
+            deadline=None,
+        )
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert ledger.reserved["fetch"] == 0
+    assert ledger.attempted["fetch"] == 1
+    assert ledger.failed["fetch"] == 1
+    assert ledger.succeeded["fetch"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_backoff_does_not_start_another_attempt() -> None:
+    ledger = BudgetLedger()
+    calls = 0
+
+    async def operation(_attempt: int) -> str:
+        nonlocal calls
+        calls += 1
+        raise _timeout()
+
+    async def sleep(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await call_with_retry(
+            operation,
+            policy=_policy(),
+            budget=ledger,
+            budget_operation="search",
+            clock=ManualClock(),
+            sleep=sleep,
+            jitter=lambda: 0.0,
+            deadline=100,
+        )
+
+    assert calls == 1
+    assert ledger.attempted["search"] == 1
+    assert ledger.failed["search"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_passed_deadline_does_not_start_an_attempt() -> None:
+    ledger = BudgetLedger()
+    calls = 0
+
+    async def operation(_attempt: int) -> str:
+        nonlocal calls
+        calls += 1
+        return "late"
+
+    with pytest.raises(ProviderError) as captured:
+        await call_with_retry(
+            operation,
+            policy=_policy(),
+            budget=ledger,
+            budget_operation="search",
+            clock=ManualClock(),
+            sleep=_unused_sleep,
+            jitter=lambda: 0.0,
+            deadline=0,
+        )
+
+    assert captured.value.code == "budget_exhausted"
+    assert calls == 0
+    assert ledger.attempted["search"] == 0
+    assert ledger.reserved["search"] == 0
+
+
+async def _unused_sleep(_seconds: float) -> None:
+    message = "sleep was not expected"
+    raise AssertionError(message)
