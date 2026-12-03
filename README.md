@@ -4,19 +4,19 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Smart Parking and Mobility Infrastructure. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-This repository is in **Phase 0: planning**. Application code is not implemented. The service cannot discover companies yet.
+Phase 1 provides a local FastAPI foundation. Buyer discovery, research, and ranking are not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 0 complete, awaiting approval to start Phase 1 |
-| Git | Not initialized |
-| Runtime | Not installed in this repository |
-| Live providers | Disabled by design until a later approved phase |
+| Phase | 1 foundation on `feat/phase-01-foundation` |
+| Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
+| Runtime | Python 3.12, dependencies locked with uv |
+| Live providers | Disabled by default |
 | Supported API runtime | Python 3.12 |
 
-Planning date: 2026-12-01.
+Planning baseline: 2026-12-01. Foundation checks below were run on 2026-12-02.
 
 ## Who it is for
 
@@ -48,34 +48,61 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md) | Provider capabilities, assumptions, and limits |
 | [docs/EVALUATION.md](docs/EVALUATION.md) | Metric definitions and fixture-versus-live rules |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security, privacy, and cost controls |
-| [docs/adr/001-architecture.md](docs/adr/001-architecture.md) | Architecture decision record |
+| [docs/adr/001-architecture.md](docs/adr/001-architecture.md) | Modular monolith decision |
+| [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md) | Identity, freshness, and configurable scoring |
 | [docs/plans/phase-01-foundation.md](docs/plans/phase-01-foundation.md) | Phase 1 implementation plan |
 
 ## Architecture in brief
 
 BuyerScout AI is a modular monolith. One FastAPI application hosts the HTTP API, one LangGraph workflow, provider adapters, and PostgreSQL persistence. Deterministic code handles validation, filtering, deduplication, scoring, and business rules. The LLM is used only for language understanding and structured extraction. Redis, Celery, pgvector, and AWS are deferred until a later decision record shows they are necessary.
 
-The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision and the rejected alternatives are in [docs/adr/001-architecture.md](docs/adr/001-architecture.md).
+The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision records are [docs/adr/001-architecture.md](docs/adr/001-architecture.md) and [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
 
-## Local environment observed on 2026-12-01
+## Run the Phase 1 checks
 
-These findings come from the Phase 0 inspection. Tool versions were not changed.
+From `backend/`, with Python 3.12:
 
-| Tool | Observation |
+```text
+uv sync --locked
+uv run pytest
+uv run ruff check .
+uv run mypy
+```
+
+These commands do not start PostgreSQL and do not call a paid API. Buyer research is not implemented.
+
+On macOS, a repository under `Documents` or `Desktop` can mark every file inside `.venv` as hidden. Python 3.12 skips hidden `.pth` files, so the editable install is ignored and `import app` only succeeds when the working directory is `backend/`. Pytest `pythonpath` and mypy `mypy_path` are not set, because those settings would hide that failure. Use a virtual environment whose path is not a dot-directory, then point `.venv` at it:
+
+```text
+UV_PROJECT_ENVIRONMENT=venv uv sync --locked
+ln -sfn venv .venv
+```
+
+`venv/` is gitignored. `tests/test_install.py` imports the application with `PYTHONSAFEPATH=1` from a temporary directory. That test fails when the editable `.pth` file is skipped.
+
+Local results on 2026-12-02, Python 3.12.16 and uv 0.13.10, after the install check above:
+
+| Check | Result |
 | --- | --- |
-| Operating system | macOS Darwin 24.6.0, arm64 |
-| Git | 2.50.1 available; this directory is not a repository |
-| Python on `PATH` | 3.13.7 (`python3`). `python3.12` is not installed |
-| pip | 25.2 via `python3 -m pip`; `pip` is not on `PATH` |
-| Homebrew Python | `python3` and `python3.14` binaries exist; 3.12 was not present |
-| Node.js | 24.14.0 |
-| npm | 11.9.0 |
-| Docker CLI | 29.8.0 |
-| Docker Compose | v5.5.1 |
-| Docker daemon | Not verified. A socket check was blocked in the inspection sandbox |
-| ruff, mypy, pytest, alembic, psql, uv, poetry | Not on `PATH` |
+| `uv sync --locked` | Resolved and installed the locked environment |
+| `uv run pytest` | 20 passed |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 7 source files |
+| `git diff --check` | No whitespace errors |
+| `docker compose config --quiet` | Configuration parsed |
+| `GET /health` on 127.0.0.1:8765, process started from `/tmp` | HTTP 200 `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}` |
+| `GET /ready` with no database URL | HTTP 503 `{"status":"unavailable","database":"not_configured"}` |
 
-Phase 1 must use Python 3.12 in CI and in the API container. The host 3.13 interpreter is not the project runtime.
+The Docker image was not built, and a live PostgreSQL connection was not opened. `GET /ready` returns `database: ok` only after a real probe succeeds.
+
+Start the API locally with:
+
+```text
+cd backend
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Copy `.env.example` to `.env` only when you need local overrides. `.env` is gitignored.
 
 ## How to work in this repository
 
@@ -84,5 +111,3 @@ Phase 1 must use Python 3.12 in CI and in the API container. The host 3.13 inter
 3. Use test-driven development.
 4. Keep offline tests free of paid API calls.
 5. Commit or push only when the user explicitly asks.
-
-Phase 1 has a written plan and has not been started. There is no install or run command until that phase is approved and implemented.

@@ -15,8 +15,8 @@ The team considered a microservice split, a multi-agent swarm, a queue and cache
 2. Use one explicit workflow graph with typed state. Nodes call deterministic services or a single LLM port. Do not add autonomous agent-to-agent delegation.
 3. Put industry language in versioned packs. The Smart Parking pack is data. The workflow code reads the generic schema.
 4. Put Tavily, Firecrawl, SAM.gov, public-page fetch, and Anthropic behind ports. Tests use fakes. Live adapters stay off unless configuration enables them.
-5. Resolve entities deterministically: registrable domain first, exact normalized name only when a domain is absent.
-6. Score and qualify in deterministic code from stored evidence. The LLM may propose structured facts. It does not assign the final score.
+5. Resolve entities deterministically: registrable domain first, exact normalized name only when a domain is absent. [002](002-identity-and-scoring.md) keeps that match order and makes the primary key an internal id.
+6. Score and qualify in deterministic code from stored evidence. The LLM may propose structured facts. It does not assign the final score. [002](002-identity-and-scoring.md) places weights and thresholds in the industry pack.
 7. Persist workflow progress in PostgreSQL after each node. The persisted rows are the source of truth. An in-process graph may keep memory only for the active run.
 8. Defer Redis, Celery, pgvector, semantic matching, and AWS until a measured bottleneck or a product requirement justifies a new ADR.
 9. Target Python 3.12 even though the current development machine has Python 3.13.7 and a Homebrew 3.14 binary.

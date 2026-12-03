@@ -66,7 +66,7 @@ Module rules:
 
 - `api` validates HTTP and maps domain objects to responses. It does not score companies.
 - `workflows` orders steps and enforces budgets. It does not embed provider SDKs.
-- `domain` owns deduplication, qualification, scoring, and URL policy.
+- `domain` owns deduplication, qualification, URL policy, and the ranking engine. The engine reads weights and thresholds from the active industry pack.
 - `providers` implements ports. Live adapters are constructed only when live mode is enabled.
 - `persistence` owns SQLAlchemy models and transactions.
 - `industry` loads and validates packs. It does not special-case `smart_parking` in Python.
@@ -85,8 +85,8 @@ BuyerScout AI/
   backend/
     Dockerfile
     pyproject.toml
-    alembic/
-    src/buyerscout/
+    uv.lock
+    app/
       main.py
       api/
       core/
@@ -101,9 +101,9 @@ BuyerScout AI/
   docs/
 ```
 
-Phase 1 creates only the foundation slice in [plans/phase-01-foundation.md](plans/phase-01-foundation.md). It does not add `frontend/`, industry packs, provider clients, or workflow nodes.
+Phase 1 creates `backend/app` with `main.py`, `api/`, and `core/` only. Later phases add domain, workflow, provider, and persistence modules under that package. Phase 1 does not add `frontend/`, industry packs, provider clients, or workflow nodes.
 
-Python packaging lives in `backend/`. The API module path is `buyerscout.main:app`. The service name is `buyerscout-api`.
+Python packaging lives in `backend/`. The API module path is `app.main:app`. The service name is `buyerscout-api`. Dependencies are locked with `uv.lock`.
 
 ## 4. Research data flow
 
@@ -212,15 +212,13 @@ A query belongs to a run and an iteration. A result stores title, URL, snippet, 
 
 ### Company
 
-Global row, unique on `registrable_domain` when a domain exists.
+The primary key is a stable internal id. A website domain is not the primary key.
 
-Fields: `canonical_name`, `registrable_domain`, `website_url`, `us_presence`, `description`, `geographies`, `products_and_services`, `created_at`, `updated_at`.
+Fields: `id`, `canonical_name`, `canonical_domain`, `alternative_names`, `alternative_domains`, `parent_company_id`, `website_url`, `us_presence`, `description`, `geographies`, `products_and_services`, `created_at`, `updated_at`.
+
+`canonical_domain` and each alternative domain store a registrable domain when one is known. `parent_company_id` is an optional reference to another company id. The MVP does not infer a parent without evidence.
 
 `us_presence`: `verified`, `not_found`, `contradicted`.
-
-### Alias
-
-`company_id`, `value`, `alias_type` of `name` or `domain`.
 
 ### Run-company
 
@@ -228,7 +226,9 @@ The per-run view: qualification, normalized score, component breakdown, explanat
 
 ### Evidence
 
-`url`, `registrable_domain`, `source_type`, `retrieved_at`, `content_hash`, `excerpt`, `http_status`, `provider`, `run_id`, `byte_length`.
+`url`, `registrable_domain`, `source_type`, `published_at`, `retrieved_at`, `last_verified_at`, `expires_at`, `freshness_policy`, `content_hash`, `excerpt`, `http_status`, `provider`, `run_id`, `byte_length`.
+
+`published_at` is the date the source gives for the content, when one is present. `retrieved_at` is when BuyerScout fetched it. `last_verified_at` is when the stored excerpt was last checked against the source. `expires_at` is optional. A null `expires_at` does not expire the evidence. `freshness_policy` records the policy id used for that row.
 
 `source_type`: `search_snippet`, `page_extract`, `procurement_notice`.
 
@@ -276,20 +276,24 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 2. Every material claim stores evidence ids. A claim with no evidence is `unverified` and scores as zero.
 3. Verified and inferred statements use different claim statuses and cannot be displayed as the same kind of fact.
 4. The excerpt stored for a citation is a substring of the fetched document. The integrity check is exact containment after the same whitespace normalization used at write time.
-5. Evidence older than `evidence_freshness_days` is not freshly verified. A later run refetches it. If the refetch fails, the claim stays visible with its original `retrieved_at` and becomes `unverified`.
+5. The default freshness policy, `reverify_after_14_days`, schedules another look at the source 14 days after `last_verified_at`. That interval is not an expiration. Evidence with a null `expires_at` stays visible with its timestamps. A failed refetch does not delete the row and does not by itself change a verified claim into an inference.
 6. The pack hash and prompt version used for a run are stored so a fixture evaluation can be repeated.
 
 ## 9. Entity resolution
 
-1. Compute the registrable domain with a public-suffix implementation. Compare domains in lowercase.
-2. If the domain already exists, attach the new evidence to that company and add name aliases.
-3. If the candidate has no domain, merge only when the normalized name exactly equals an existing domain-less alias. Normalization lowercases, strips punctuation, and removes the suffixes `inc`, `llc`, `corp`, `ltd`, and `co`.
-4. Otherwise keep a separate company and mark evidence quality according to the rubric.
-5. Semantic similarity is out of scope.
+1. Create each new company with a new internal id. Matching never uses that id as a guess about the real world.
+2. Compute the registrable domain with a public-suffix implementation. Compare `canonical_domain` and `alternative_domains` in lowercase.
+3. If a candidate domain matches one of those fields, attach the new evidence to that company and store any newly seen name on `alternative_names`.
+4. If the candidate has no domain, merge only when the normalized name exactly equals `canonical_name` or an `alternative_name` on a company that also has no domain. Normalization lowercases, strips punctuation, and removes the suffixes `inc`, `llc`, `corp`, `ltd`, and `co`.
+5. Otherwise keep a separate company id.
+6. Leave `parent_company_id` empty unless a later phase has evidence for the relationship.
+7. Semantic similarity is out of scope. See [adr/002-identity-and-scoring.md](adr/002-identity-and-scoring.md).
 
 ## 10. Scoring
 
-Component maximums:
+The ranking engine is industry-agnostic. It loads weights, component point tables, signal caps, and the qualification threshold from the versioned industry pack used for the run. It does not embed Smart Parking numbers in code. The tables in this section are the initial `smart_parking` pack values.
+
+Component maximums for that pack:
 
 | Component | Maximum | Applicability |
 | --- | --- | --- |
@@ -360,7 +364,7 @@ Start at 0 and add points, with a cap of 10:
 
 A run-company is `qualified` only when all of the following are true:
 
-- The unrounded normalized score is at least 60. Display rounding cannot change qualification.
+- The unrounded normalized score is at least the pack's `qualification_threshold`. For the initial Smart Parking pack that threshold is 60. Display rounding cannot change qualification.
 - Product relevance points are greater than 0.
 - At least one buyer-compatible role is verified.
 - At least one verified claim cites `page_extract` or `procurement_notice` evidence.
@@ -404,6 +408,19 @@ signals:
     - infrastructure_expansion
     - product_portfolio_expansion
     - technology_upgrade
+scoring:
+  weights:
+    product_relevance: 25
+    buyer_role_compatibility: 20
+    geographic_relevance: 15
+    commercial_fit: 15
+    buying_signal_strength: 15
+    evidence_quality: 10
+  qualification_threshold: 60
+freshness_policy:
+  id: reverify_after_14_days
+  reverify_after_days: 14
+  expires: false
 ```
 
 The real Smart Parking pack will include every role in the PRD. The block above is a schema illustration, not the shipped file. Optional `reference_domains` may be present and empty. A reference domain is a hint and cannot assign `competitor` or any other role without evidence.
@@ -532,13 +549,14 @@ Planning defaults for one run:
 | `max_redirects` | 3 |
 | `max_attempts` | 3 |
 | `llm_timeout_seconds` | 60 |
-| `evidence_freshness_days` | 14 |
+
+The 14-day figure is the default `reverify_after_days` in the pack freshness policy. It is not a global expiration time.
 
 Settings may lower these defaults. They must not raise them above a server-side ceiling equal to the defaults during the MVP.
 
 ## 16. Logging
 
-Logs are single-line JSON to stdout. Each line includes timestamp, level, logger, message, and `run_id` when a run exists. Logs may include provider name, URL host, status code, byte length, and content hash. They must not include API keys, raw page bodies, or full prompt payloads.
+Logs are single-line JSON to stdout. Each line includes `timestamp`, `level`, `logger`, `message`, and `service`. A line includes `run_id` when a run exists. Logs may include provider name, URL host, status code, byte length, and content hash. They must not include API keys, authorization headers, database passwords, raw page bodies, or full prompt payloads.
 
 ## 17. Settings
 
@@ -551,8 +569,9 @@ Phase 1 reads:
 | `BUYERSCOUT_DATABASE_URL` | unset |
 | `BUYERSCOUT_BIND_HOST` | `127.0.0.1` |
 | `BUYERSCOUT_BIND_PORT` | `8000` |
+| `BUYERSCOUT_LIVE_MODE` | `false` |
 
-Later phases add live-mode and credential variables in `.env.example` at the phase that reads them. Credential names are reserved in [SECURITY.md](SECURITY.md).
+Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until the phase that reads them. Live mode remains false unless the operator sets it.
 
 ## 18. Testing strategy
 

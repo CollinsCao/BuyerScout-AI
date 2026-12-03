@@ -9,7 +9,7 @@ Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 - Secrets come from the process environment.
 - `.env.example` documents variable names and empty values.
 - `.env` is gitignored and is never required for the offline test suite.
-- Logs, error bodies, and evaluation reports do not include credential values.
+- Logs, error bodies, and evaluation reports do not include credential values. The API redacts database passwords, full database URLs, and bearer tokens before writing a log line.
 - Provider keys listed in [DATA_SOURCES.md](DATA_SOURCES.md) are introduced in the phase that reads them.
 - GitHub Actions runs the offline suite without those keys.
 
