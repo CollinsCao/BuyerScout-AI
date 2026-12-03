@@ -1,7 +1,7 @@
 # BuyerScout AI — Product Requirements
 
-Status: Phase 0 planning. Approved for documentation only.
-Last updated: 2026-12-01.
+Status: Phase 2 product direction accepted.
+Last updated: 2026-12-02.
 
 Canonical design details live in [ARCHITECTURE.md](ARCHITECTURE.md). This document defines what the product must do.
 
@@ -15,42 +15,42 @@ The MVP serves one local operator at a time. The operator is a market-research o
 
 ## First industry
 
-The first industry pack is `smart_parking` (Smart Parking and Mobility Infrastructure).
+The first industry pack is `home_appliances` (Home Appliances and Commercial Kitchen Equipment). See [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md).
 
 Example products:
 
-- License plate recognition systems
-- Parking access control systems
-- Parking payment terminals
-- Parking management software
-- Parking guidance systems
-- Automated parking gates
-- EV charging infrastructure related to parking facilities
+- Residential dishwashers
+- Commercial dishwashers
+- Refrigerators
+- Range hoods
+- Water filtration equipment
+- Commercial kitchen equipment
 
 Commercial roles:
 
 | Role id | Label | Buyer-compatible |
 | --- | --- | --- |
-| `end_buyer` | End Buyer | Yes |
-| `parking_operator` | Parking Operator | Yes |
+| `importer` | Importer | Yes |
 | `distributor` | Distributor | Yes |
-| `system_integrator` | System Integrator | Yes |
-| `property_management_company` | Property Management Company | Yes |
-| `commercial_real_estate_owner` | Commercial Real Estate Owner | Yes |
-| `government_agency` | Government Agency | Yes |
+| `wholesaler` | Wholesaler | Yes |
+| `retailer` | Retailer | Yes |
+| `private_label_brand` | Private-label brand | Yes |
+| `oem_odm_sourcing_buyer` | OEM/ODM sourcing buyer | Yes |
+| `foodservice_equipment_dealer` | Foodservice equipment dealer | Yes |
+| `end_buyer` | End buyer | Yes |
 | `competitor` | Competitor | No |
 | `unknown` | Unknown | No |
 
-A company may carry more than one role. Future packs may define different role ids. The workflow loads roles from the pack.
+A company may carry more than one role. A manufacturer is not automatically a competitor. A retailer is not assumed to import goods. Future packs may define different role ids. The workflow loads roles from the pack.
 
-Future industries, not part of the MVP packs: Commercial Kitchen Equipment, HVAC, Building Automation, Access Control, EV Charging Infrastructure as its own pack, and Commercial Lighting. EV charging can appear inside the Smart Parking pack when it is sold into parking facilities.
+Future industries, not part of the MVP packs: Smart Parking, HVAC, Building Automation, Access Control, EV Charging Infrastructure, and Commercial Lighting.
 
 ## MVP scope
 
 The live MVP is Roadmap Phases 1–8. It includes:
 
 - One local web application and one API.
-- One industry pack, Smart Parking, loaded through a generic schema.
+- One industry pack, Home Appliances and Commercial Kitchen Equipment, loaded through a generic schema.
 - Product understanding and ideal customer profile generation.
 - Query generation and iterative public discovery with no seed list.
 - Company research, evidence storage, role classification, signal detection, deterministic deduplication, and explainable ranking.
@@ -102,7 +102,7 @@ Phase 5 accepts the research loop on checked-in fixtures with no network access.
 | FR-15 | Store buying signals with type, directness, strength, source date when available, and evidence. |
 | FR-16 | Show qualified and unqualified companies, scores, roles, evidence, and signals in a dashboard. |
 | FR-17 | Export the run’s companies to CSV, including the score breakdown and evidence URLs. |
-| FR-18 | Ship a Smart Parking industry pack that satisfies the generic pack schema. |
+| FR-18 | Ship a home appliances industry pack that satisfies the generic pack schema. |
 | FR-19 | Keep industry nouns, roles, keywords, exclusions, and characteristic ids in configuration. |
 | FR-20 | Accept a run that names no companies and still attempt discovery. |
 
@@ -125,7 +125,7 @@ Phase 5 accepts the research loop on checked-in fixtures with no network access.
 
 ## Scoring policy
 
-The operator-facing score is a normalized 0–100 value with a component breakdown. Weights, point tables, and the qualification threshold live in the versioned industry pack. The ranking engine reads that pack. The initial Smart Parking values are documented in [ARCHITECTURE.md](ARCHITECTURE.md#10-scoring). A company is qualified only when every qualification gate passes. The dashboard defaults to qualified companies first and still exposes the other researched companies with the reasons they failed a gate.
+The operator-facing score is a normalized 0–100 value with a component breakdown. Weights, point tables, and the qualification threshold live in the versioned industry pack. The ranking engine reads that pack. The initial weights are documented in [ARCHITECTURE.md](ARCHITECTURE.md#10-scoring) and are stored in the home appliances pack. The ranking engine is not implemented in Phase 2. A company is qualified only when every qualification gate passes. The dashboard defaults to qualified companies first and still exposes the other researched companies with the reasons they failed a gate.
 
 ## Integrity policy
 

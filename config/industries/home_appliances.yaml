@@ -1,0 +1,143 @@
+id: home_appliances
+display_name: Home Appliances and Commercial Kitchen Equipment
+version: 1
+product_categories:
+  - id: residential_dishwashers
+    label: Residential dishwashers
+    terms:
+      - residential dishwasher
+      - residential dishwashers
+  - id: commercial_dishwashers
+    label: Commercial dishwashers
+    terms:
+      - commercial dishwasher
+      - commercial dishwashers
+  - id: refrigerators
+    label: Refrigerators
+    terms:
+      - refrigerator
+      - refrigerators
+  - id: range_hoods
+    label: Range hoods
+    terms:
+      - range hood
+      - range hoods
+  - id: water_filtration_equipment
+    label: Water filtration equipment
+    terms:
+      - water filtration
+  - id: commercial_kitchen_equipment
+    label: Commercial kitchen equipment
+    terms:
+      - commercial kitchen equipment
+      - commercial kitchen
+roles:
+  - id: importer
+    label: Importer
+    description: Buys goods abroad and brings them into the United States. A distributor or retailer is not assumed to import.
+    buyer_compatible: true
+  - id: distributor
+    label: Distributor
+    description: Buys products and resells them to dealers or retailers. Distribution alone does not mean the company imports.
+    buyer_compatible: true
+  - id: wholesaler
+    label: Wholesaler
+    description: Buys products in volume and resells them to trade customers.
+    buyer_compatible: true
+  - id: retailer
+    label: Retailer
+    description: Sells to household or business customers. A retailer is not assumed to import the goods it sells.
+    buyer_compatible: true
+  - id: private_label_brand
+    label: Private-label brand
+    description: Sells products under its own brand that another company can manufacture.
+    buyer_compatible: true
+  - id: oem_odm_sourcing_buyer
+    label: OEM/ODM sourcing buyer
+    description: Sources products for its own brand or for original equipment manufacturing.
+    buyer_compatible: true
+  - id: foodservice_equipment_dealer
+    label: Foodservice equipment dealer
+    description: Sells equipment to restaurants, institutions, or commercial kitchens.
+    buyer_compatible: true
+  - id: end_buyer
+    label: End buyer
+    description: Operates the facilities that use the equipment and may buy it for its own use.
+    buyer_compatible: true
+  - id: competitor
+    label: Competitor
+    description: Sells a competing product. Do not assign this role merely because a company is a manufacturer or a retailer.
+    buyer_compatible: false
+  - id: unknown
+    label: Unknown
+    description: The commercial role is not established from the available information.
+    buyer_compatible: false
+characteristics:
+  - id: imports_goods
+    label: Imports goods into the United States
+  - id: stocks_inventory
+    label: Stocks inventory for resale
+  - id: offers_private_label
+    label: Offers private-label products
+  - id: sources_oem_odm
+    label: Sources OEM or ODM production
+  - id: operates_foodservice_locations
+    label: Operates foodservice locations
+terminology:
+  - residential dishwasher
+  - residential dishwashers
+  - commercial dishwasher
+  - commercial dishwashers
+  - refrigerator
+  - refrigerators
+  - range hood
+  - range hoods
+  - water filtration
+  - commercial kitchen equipment
+  - commercial kitchen
+  - importer
+  - distributor
+  - wholesaler
+  - retailer
+  - private label
+  - foodservice
+search:
+  query_templates:
+    - purpose: buyer_discovery
+      text: "{product} {role} {geography}"
+    - purpose: competitor_research
+      text: "{product} competitor manufacturer {geography}"
+  negative_keywords:
+    - careers
+    - jobs
+    - recruiting
+    - salary
+  max_queries: 12
+exclusions:
+  - id: job_board
+    description: Employment or recruiting pages
+  - id: consumer_review
+    description: Consumer review pages that do not identify a commercial buyer
+  - id: parts_only
+    description: Replacement-part listings that do not buy equipment
+  - id: unrelated_industry
+    description: Organizations outside home appliances and commercial kitchen equipment
+scoring:
+  weights:
+    product_relevance: 25
+    buyer_role_compatibility: 20
+    geographic_relevance: 15
+    commercial_fit: 15
+    buying_signal_strength: 15
+    evidence_quality: 10
+  qualification_threshold: 60
+evidence_requirements:
+  verified_source_types:
+    - page_extract
+    - procurement_notice
+  snippet_can_verify: false
+  missing_evidence_points: 0
+freshness_policy:
+  id: reverify_after_14_days
+  reverify_after_days: 14
+  expires: false

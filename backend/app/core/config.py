@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     bind_host: str = Field(default="127.0.0.1", min_length=1)
     bind_port: int = Field(default=8000, ge=1, le=65535)
     live_mode: bool = False
+    industry_pack_dir: str | None = None
 
     @property
     def service_name(self) -> str:
@@ -52,6 +53,13 @@ class Settings(BaseSettings):
             message = "BUYERSCOUT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
             raise ValueError(message)
         return normalized
+
+    @field_validator("industry_pack_dir", mode="before")
+    @classmethod
+    def blank_pack_dir_is_unset(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod

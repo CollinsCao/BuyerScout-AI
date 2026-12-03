@@ -4,9 +4,9 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 1 foundation is the approved implementation scope. Do not start Phase 2, provider clients, workflows, or business models until the user explicitly approves that phase.
+Phase 2 product intelligence is the approved implementation scope. Do not start company discovery, live providers, persistence, or the ranking engine until the user explicitly approves that phase.
 
-Follow [docs/plans/phase-01-foundation.md](docs/plans/phase-01-foundation.md) for the foundation. Identity, freshness, and scoring configuration are decided in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md). Do not implement those business features in Phase 1.
+Follow [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
 
 ## Read before changing the project
 
@@ -22,7 +22,7 @@ If a change contradicts an architecture decision, update [docs/adr/001-architect
 ## Product rules
 
 - Discover companies from public sources. A user-supplied company list is not an input.
-- The core code stays industry-agnostic. Smart Parking content belongs in an industry pack.
+- The core code stays industry-agnostic. Home appliances content belongs in an industry pack.
 - Create a company only from a URL that a provider actually returned.
 - Attach a source URL and excerpt to every material claim.
 - Store model inferences separately from verified facts.

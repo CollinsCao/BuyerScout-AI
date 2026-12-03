@@ -1,7 +1,9 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 0 complete. Later phases are not approved.
-Last updated: 2026-12-01.
+Status: Phase 1 is merged. Phase 2 is implemented and awaiting review.
+Last updated: 2026-12-02.
+
+The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
 The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9 is the comprehensive benchmark and does not gate the first live run. Phases that introduce discovery, evidence, classification, deduplication, or scoring also add a feature-level fixture check in that phase. Contracts used by these phases are defined in [ARCHITECTURE.md](ARCHITECTURE.md). Identity, freshness, and configurable scoring decisions are in [adr/002-identity-and-scoring.md](adr/002-identity-and-scoring.md).
 
@@ -11,9 +13,9 @@ The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9
 | --- | --- | --- |
 | 0 | Planning | This document set. No application code. |
 | 1 | Foundation | Python 3.12 API skeleton, health checks, tooling, and Compose file. |
-| 2 | Domain and industry packs | Persistence model, first migration, and the Smart Parking pack. |
-| 3 | Provider ports and safe fetch | Interfaces, fakes, SSRF policy, and a fail-closed composition root. |
-| 4 | Targeting workflow | Product profile, ICP, and search queries from a fake LLM. |
+| 2 | Product intelligence and ICP | Home appliances pack, fake LLM, product profile, ICP, and search plan. |
+| 3 | Provider ports and safe fetch | Search, fetch, and procurement ports, fakes, SSRF policy, and a fail-closed composition root. The LLM port and fake exist from Phase 2. |
+| 4 | Persistence | Domain tables, the first migration, and the pack version stored on a run. |
 | 5 | Offline company research | Fixture discovery through dedup, evidence, roles, signals, and score. |
 | 6 | Research API and CSV | Persisted runs, polling, cancellation, and export. |
 | 7 | Dashboard | Local UI for the Phase 6 API in fixture mode. |
@@ -43,16 +45,20 @@ Acceptance criteria:
 
 Plan: [plans/phase-01-foundation.md](plans/phase-01-foundation.md).
 
-## Phase 2 — Domain and industry packs
+## Phase 2 — Product intelligence and ICP
+
+Plan: [plans/phase-02-product-intelligence.md](plans/phase-02-product-intelligence.md).
 
 Acceptance criteria:
 
-1. The generic pack schema rejects a missing role list, a duplicate role id, and an unknown top-level field.
-2. `config/industries/smart_parking.yaml` loads. It defines `end_buyer`, `parking_operator`, `distributor`, `system_integrator`, `property_management_company`, `commercial_real_estate_owner`, `government_agency`, `competitor`, and `unknown` with the buyer-compatibility flags in the PRD.
-3. The first Alembic migration creates the entities in the architecture data model, and a round-trip test stores a company, an evidence row, and a claim.
-4. A run row stores the pack version and pack hash.
-5. Tests use the database test strategy approved in that phase and make no outbound network calls.
-6. Core modules still contain no Smart Parking branch. The pack name appears in configuration and fixtures, not in workflow conditionals.
+1. A fixture product description and the fake LLM produce a valid product profile, ICP, and at least one buyer-discovery query.
+2. The request has no company-list field. Phase 2 does not search the web.
+3. A fake LLM role or characteristic outside the home appliances pack is dropped or fails validation. It cannot be stored as a pack role.
+4. A second invalid structured response fails with `llm_schema_invalid`.
+5. The generic pack schema rejects a missing role list, a duplicate role id, an unknown top-level field, and a non-mapping document.
+6. `config/industries/home_appliances.yaml` loads with the role ids and buyer-compatibility flags in the PRD.
+7. Core modules contain no home-appliances branch. The pack id appears in configuration and fixtures, not in workflow conditionals.
+8. The test process makes no outbound network calls. Output from the fake provider is labeled `fake_provider`.
 
 ## Phase 3 — Provider ports and safe fetch
 
@@ -65,15 +71,16 @@ Acceptance criteria:
 5. Retries follow `max_attempts`, and HTTP 400, 401, 403, and 404 are not retried.
 6. CI remains free of provider credentials.
 
-## Phase 4 — Targeting workflow
+## Phase 4 — Persistence
+
+The offline targeting behavior from the original Phase 4 plan is implemented in Phase 2. This phase adds the database.
 
 Acceptance criteria:
 
-1. A fixture product description and a fake LLM produce a valid product profile, ICP, and at least one search query.
-2. The run request has no company-list field, and the query planner has no seed-company input.
-3. A fake LLM role or characteristic outside the Smart Parking pack is discarded or fails validation. It cannot be stored as a pack role.
-4. A second invalid structured response on `interpret_product` or `build_icp` finishes the run as `failed` with `llm_schema_invalid`.
-5. The test process makes no outbound network calls.
+1. The first Alembic migration creates the entities in the architecture data model, and a round-trip test stores a company, an evidence row, and a claim.
+2. A run row stores the pack version and pack hash.
+3. Tests use the database test strategy approved in that phase and make no outbound network calls.
+4. Core modules still contain no industry branch. The pack id appears in configuration and fixtures, not in workflow conditionals.
 
 ## Phase 5 — Offline company research
 
@@ -93,13 +100,13 @@ Acceptance criteria:
 
 Acceptance criteria:
 
-1. `POST /api/v1/research-runs` returns 202 and a queued run for a valid Smart Parking request. `country` other than `US` returns `validation_error` and creates no run.
+1. `POST /api/v1/research-runs` returns 202 and a queued run for a valid home appliances request. `country` other than `US` returns `validation_error` and creates no run.
 2. In fixture mode, polling reaches a terminal status and company detail includes evidence URLs, claim status, roles, and signals.
 3. The same idempotency key and body return the original run. The same key with a different body returns 409.
 4. CSV export for a `completed` or `completed_partial` run uses the column list in the architecture. Export of a running run returns 409.
 5. Cancel returns 202 before the run is terminal and 409 after it is terminal.
 6. Live mode remains off by default. The API test suite performs no paid or external calls.
-7. `GET /api/v1/industries` lists `smart_parking`. An unknown industry id returns HTTP 404 and `industry_not_found`.
+7. `GET /api/v1/industries` lists `home_appliances`. An unknown industry id returns HTTP 404 and `industry_not_found`.
 
 ## Phase 7 — Dashboard
 
@@ -127,7 +134,7 @@ Acceptance criteria:
 
 Acceptance criteria:
 
-1. The harness computes the metrics defined in [EVALUATION.md](EVALUATION.md) from a versioned Smart Parking fixture and its labels.
+1. The harness computes the metrics defined in [EVALUATION.md](EVALUATION.md) from a versioned home appliances fixture and its labels.
 2. Each metric value is calculated by the harness or is null with a machine-readable reason. The report template does not contain pasted scores.
 3. The fixture report sets `live` to false and includes the dataset id and pack hash.
 4. The live-report command is a separate entry point and is not called by CI.
@@ -151,7 +158,7 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 | --- | --- | --- |
 | Vendor APIs differ from the planning assumptions | Live adapters slip or change shape | Confirm docs in Phase 8 before coding requests. Keep vendor fields inside adapters. |
 | Models invent companies or URLs | False buyers reach the operator | URL membership checks and fixture tests in Phase 5. |
-| SAM.gov covers federal notices only | Municipal parking demand is underrepresented | Label federal signals correctly. Do not treat SAM.gov as the discovery index. |
+| SAM.gov covers federal notices only | Many appliance buyers are private companies | Label federal signals correctly. Do not treat SAM.gov as the discovery index. |
 | Deterministic dedup misses renamed brands | Duplicate rows remain | Measure residual duplicates in Phase 9 before considering semantic matching. |
 | Host Python is 3.13, project runtime is 3.12 | Local tests run on the wrong interpreter | CI and the API image pin 3.12. |
 | Docker daemon was not verified | Compose-based checks may be blocked later | Phase 1 tests do not need a running daemon. |
@@ -160,8 +167,6 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 
 ## Unresolved blockers
 
-- Python 3.12 is not installed on the development host.
-- The Docker daemon was not verified during Phase 0.
-- Git is available, and this directory is not a repository. Initialization waits for an explicit request.
+- The API image has not been built, and a live PostgreSQL connection has not been opened.
 - Tavily, Firecrawl, SAM.gov, and Anthropic endpoint details, quotas, and prices were not re-verified on 2026-12-01.
 - No decision has been made to spend provider credits.
