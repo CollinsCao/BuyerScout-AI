@@ -18,7 +18,7 @@ Phase 9 remains the comprehensive benchmark and the only phase that publishes th
 
 ## Datasets
 
-A fixture dataset has an id, a version, the industry pack hash it expects, input run requests, provider responses, and gold labels. The first dataset will be `home_appliances_v1`. Phase 2 adds hand-authored offline cases for product intelligence. Those cases check the fake provider and the validators. They do not publish precision, recall, or live-model accuracy. Its size is chosen in Phase 9 so every metric formula can be executed. Phase 0 does not invent that sample or its labels.
+A fixture dataset has an id, a version, the industry pack hash it expects, input run requests, provider responses, and gold labels. The first dataset will be `home_appliances_v1`. Phase 2 adds hand-authored offline cases for product intelligence. Those cases check the fake provider and the validators. They do not publish precision, recall, or live-model accuracy. Phase 3 provider tests use the same rule: a passing fake search, fetch, or procurement fixture is not a live-source result and is not a model-accuracy score. Its size is chosen in Phase 9 so every metric formula can be executed. Phase 0 does not invent that sample or its labels.
 
 Gold labels may include:
 

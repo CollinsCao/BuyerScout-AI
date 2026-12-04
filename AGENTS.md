@@ -4,9 +4,9 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 2 product intelligence is the approved implementation scope. Do not start company discovery, live providers, persistence, or the ranking engine until the user explicitly approves that phase.
+Phase 3 provider ports and safe fetch is the approved implementation scope. Do not start company discovery, persistence, live providers, or the ranking engine until the user explicitly approves that phase.
 
-Follow [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
+Follow [docs/plans/phase-03-provider-ports.md](docs/plans/phase-03-provider-ports.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
 
 ## Read before changing the project
 

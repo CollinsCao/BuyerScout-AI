@@ -1,1 +1,1 @@
-"""Provider ports. Live adapters are not implemented in this phase."""
+"""Provider ports. Live adapters stay unwired until Phase 8."""

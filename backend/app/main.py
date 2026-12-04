@@ -18,7 +18,8 @@ from app.core.config import Settings, load_settings
 from app.core.logging import configure_logging
 from app.domain.errors import TargetingError
 from app.industry.loader import default_industry_pack_dir, load_industry_packs
-from app.providers.llm import FakeLlmProvider
+from app.providers.errors import ProviderError
+from app.providers.registry import build_providers
 
 logger = logging.getLogger("buyerscout.lifecycle")
 
@@ -50,7 +51,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else default_industry_pack_dir()
     )
     application.state.industry_packs = load_industry_packs(pack_dir)
-    application.state.llm = FakeLlmProvider()
+    try:
+        providers = build_providers(resolved)
+    except ProviderError as exc:
+        raise RuntimeError(exc.message) from exc
+    application.state.providers = providers
+    application.state.llm = providers.llm
     application.include_router(router)
     application.include_router(targeting_router)
     application.add_exception_handler(TargetingError, _targeting_error)

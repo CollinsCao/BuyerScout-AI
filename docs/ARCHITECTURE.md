@@ -441,9 +441,11 @@ Ports return typed objects or a typed provider error. They do not return raw SDK
 | `ProcurementProvider` | `search_opportunities(query, posted_from, posted_to, limit)` | SAM.gov for federal notices |
 | `LlmProvider` | `complete_structured(task, schema, messages, timeout)` | Anthropic when live; fixture fake in tests |
 
-`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. Adapters do not follow redirects on their own beyond the policy described in [SECURITY.md](SECURITY.md).
+The Phase 3 ports take a validated request object: `SearchRequest`, `FetchRequest`, and `ProcurementRequest`. Responses keep the provider name, a `provider_mode` of `fake` for every offline result, the source URL the provider returned, and the retrieval time. Adapters do not invent URLs or source metadata.
 
-Live adapter classes arrive in Phase 8. The composition root constructs them only when live mode is enabled and the required credentials are present. The default composition root injects fakes in tests and refuses live construction when live mode is off.
+`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. The accepted hop is copied into a frozen `ConnectionTarget` on `FetchRequest.connection`: original URL, scheme, hostname, port, and pinned IP addresses. Adapters do not follow redirects. A live transport added later must connect to one of those pinned addresses, keep the original hostname for the Host header and TLS server name, and obtain a new target for every redirect. This phase does not open that connection. The policy is not complete SSRF protection.
+
+Live adapter classes arrive in Phase 8. The composition root constructs them only when live mode is enabled and the required credentials are present. In Phase 3, live mode raises `live_providers_disabled` before any adapter factory runs. It does not fall back to a fake. The default composition root injects fakes when live mode is off.
 
 Capability details that still need vendor confirmation are listed in [DATA_SOURCES.md](DATA_SOURCES.md). Ports stay stable if a vendor path changes; the adapter owns the vendor schema.
 
@@ -572,9 +574,15 @@ The 14-day figure is the default `reverify_after_days` in the pack freshness pol
 
 Settings may lower these defaults. They must not raise them above a server-side ceiling equal to the defaults during the MVP.
 
+Phase 3 counts provider attempts against that table. A search call uses `max_search_queries`. An LLM call uses `max_llm_calls`. A page fetch uses `max_pages_per_company * max_discovered_companies`. A procurement call uses `max_search_queries`, because the table has no separate procurement cap and this phase does not add one. There is no dollar price. Each attempt, including a retry, consumes one unit and is not refunded. A started attempt is settled once when the provider raises, when an unexpected exception escapes, or when the task is cancelled. Cancellation does not continue the retry loop and does not refund the attempt. A reservation released before the call starts is not an attempt. A URL-policy rejection made before the adapter is called does not consume the fetch budget.
+
+The ledger belongs to one `ProviderRun` from `open_run`. Concurrent calls on that run share its lock and cannot pass the ceiling together. Another run has another ledger. The registry does not keep a process-wide ledger. A run may lower a limit. It cannot raise one above the limits approved for that registry. A search or procurement request whose `run_id` differs from the owning run is rejected before a provider call. A request with no `run_id` is assigned the owning run's id.
+
+`max_runtime_seconds` is that run's monotonic deadline. The composition root passes it into retry admission and retry waits. It is not the per-request timeout. `timeout_seconds` on a request, bounded by the 5-second connect and 20-second read ceilings, is what stops an in-flight call. The run deadline does not cancel a call that has already started, and this phase has no workflow that would enforce the ceiling across discovery or persistence.
+
 ## 16. Logging
 
-Logs are single-line JSON to stdout. Each line includes `timestamp`, `level`, `logger`, `message`, and `service`. A line includes `run_id` when a run exists. Logs may include provider name, URL host, status code, byte length, and content hash. They must not include API keys, authorization headers, database passwords, raw page bodies, or full prompt payloads.
+Logs are single-line JSON to stdout. Each line includes `timestamp`, `level`, `logger`, `message`, and `service`. A line includes `run_id` when a run exists. Logs may include provider name, URL host, status code, byte length, and content hash. Provider lines also include `attempt`, the try index of that call, and `budget_consumed`, the run ledger's cumulative attempted count for the operation. They must not include API keys, authorization headers, database passwords, raw page bodies, or full prompt payloads.
 
 ## 17. Settings
 

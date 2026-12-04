@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. It uses a fake provider. Buyer discovery, company research, and ranking are not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. It uses fake providers. Buyer discovery, company research, and ranking are not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 2 product intelligence on `feat/phase-02-product-intelligence` |
+| Phase | 3 provider ports on `feat/phase-03-provider-ports` |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -53,6 +53,7 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md) | First industry and Phase 2 scope |
 | [docs/plans/phase-01-foundation.md](docs/plans/phase-01-foundation.md) | Phase 1 implementation plan |
 | [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md) | Phase 2 implementation plan |
+| [docs/plans/phase-03-provider-ports.md](docs/plans/phase-03-provider-ports.md) | Phase 3 implementation plan |
 
 ## Architecture in brief
 
@@ -121,6 +122,27 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Copy `.env.example` to `.env` only when you need local overrides. `.env` is gitignored.
+
+## Phase 3 provider ports
+
+Search, page fetch, and procurement calls go through typed ports and deterministic fakes. Live mode stays off. Turning it on rejects the process with `live_providers_disabled` and does not construct a live adapter. Fake results use `provider_mode: fake`. That is offline fixture behavior, not a live provider result and not a model-accuracy score.
+
+The URL policy rejects non-public targets, metadata names, the denylist, and unsafe redirects before a fetch adapter is called. An accepted hop is copied onto the fetch request as a frozen connection target: original hostname, scheme, port, and pinned addresses. Hostname checks are not complete SSRF protection, and this phase does not open a socket. The live-transport rules are in [docs/SECURITY.md](docs/SECURITY.md). No paid API is called.
+
+Each `open_run` call has its own budget. Concurrent calls on that run share it. A request timeout stops one in-flight call. The 600-second run deadline separately stops a new attempt or a retry wait; it does not cancel a call that has already started.
+
+From `backend/`, the same four commands cover Phases 1–3. Local results on 2026-12-03, Python 3.12.16 and uv 0.13.10:
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Resolved 38 packages and checked 36 in the locked environment |
+| `uv run pytest` | 158 passed, including the 12 offline home-appliance cases |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 24 source files |
+| `git diff --check` | No whitespace errors |
+| API image smoke test | `GET /health` 200, `GET /ready` 503 `not_configured`, product intelligence `analysis_source` `fake_provider` |
+
+The image was built with `docker build -f backend/Dockerfile .`. The temporary container was removed after the smoke test. PostgreSQL was not started.
 
 ## How to work in this repository
 

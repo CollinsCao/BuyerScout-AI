@@ -110,7 +110,7 @@ The project respects posted access limits. It does not rotate identities, solve 
 
 ## Fixture provider
 
-Tests and the local dashboard demo use checked-in responses that implement the same ports. Fixture URLs use reserved example hosts. A fixture run sets its data source to `fixture` on the research run so it cannot be reported as a live discovery.
+Tests and the local dashboard demo use checked-in responses that implement the same ports. Fixture URLs use reserved example hosts. Phase 3 fake search, fetch, and procurement responses set `provider_mode` to `fake` and are not live provider output. A fixture run sets its data source to `fixture` on the research run so it cannot be reported as a live discovery. The fake payloads are not a seed company list for discovery.
 
 ## Verification required before Phase 8
 

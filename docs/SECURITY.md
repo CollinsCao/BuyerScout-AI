@@ -1,7 +1,7 @@
 # BuyerScout AI — Security and cost controls
 
-Status: Phase 0 planning.
-Last updated: 2026-12-01.
+Status: Phase 3 implements the URL policy below. It does not open live connections.
+Last updated: 2026-12-03.
 Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 
 ## Credentials
@@ -37,9 +37,23 @@ Before a request, and again for every redirect, the client resolves the host and
 
 Schemes other than `http` and `https` are rejected. DNS answers are checked at request time so a public name that resolves privately is rejected. Redirect chains are limited to three hops. A redirect that fails the policy stops the fetch.
 
-The denylist is applied to the registrable domain and blocks fetches to LinkedIn, Facebook, Instagram, X, and Twitter. Search results may still store those URLs as references that were not fetched.
+The denylist is applied to the configured domain and its subdomains. It blocks fetches to LinkedIn, Facebook, Instagram, X, and Twitter. This match is not a public-suffix-list implementation. Search results may still store those URLs as references that were not fetched.
 
-Response bodies are capped at 1,000,000 bytes. Timeouts and attempt limits are the budget table in [ARCHITECTURE.md](ARCHITECTURE.md#15-run-budgets).
+Response bodies are capped at 1,000,000 bytes. URLs longer than 2,048 characters are rejected. Timeouts and attempt limits are the budget table in [ARCHITECTURE.md](ARCHITECTURE.md#15-run-budgets).
+
+Phase 3 checks the URL before a fake fetch adapter is called. The check covers the scheme, embedded credentials, malformed hosts, decimal, octal, and hexadecimal IPv4 literals, IPv4-mapped and compatible IPv6 forms, NAT64 prefixes, loopback, private, shared (including carrier-grade NAT), link-local, multicast, reserved, and other non-global addresses, metadata hostnames, and the denylist. Every redirect is checked again. Python 3.12 does not mark `100.64.0.0/10` as private, so the policy blocks that network explicitly and also requires a global unicast address.
+
+Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses. This phase does not open the connection, so it does not by itself stop a DNS rebinding window between check and connect. Passing the pin to the adapter does not close that window.
+
+A future live transport must bind the check to the socket:
+
+1. Call the policy immediately before each connection.
+2. Connect to one pinned address. Do not resolve the hostname again for that attempt.
+3. Use the original hostname only as the HTTP Host header and the TLS server name.
+4. Validate and pin every redirect separately. Do not reuse the previous pin.
+5. Do not keep a pin for a later request.
+
+Offline tests inject the resolver and do not query DNS or contact internal or metadata addresses.
 
 ## Untrusted content
 
