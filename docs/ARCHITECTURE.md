@@ -192,6 +192,8 @@ LLM output is accepted only when it validates against the task schema. A schema 
 
 Identifiers are UUIDs. Timestamps are timezone-aware UTC.
 
+Phase 4 stores this model in PostgreSQL. A company id is allocated by the application and is not a domain. `run_companies.score_earned` and `score_applicable` are integers; their ratio is the unrounded normalized score. The persistence code does not branch on an industry and does not rank or discover companies.
+
 ### Research run
 
 `industry_id`, `industry_pack_version`, `industry_pack_hash`, `status`, `input`, `stop_reason`, `error_code`, `budgets`, `usage`, `created_at`, `started_at`, `finished_at`.

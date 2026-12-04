@@ -10,6 +10,22 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buyerscout
+          POSTGRES_PASSWORD: buyerscout
+          POSTGRES_DB: buyerscout_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buyerscout -d buyerscout_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BUYERSCOUT_TEST_DATABASE_URL: postgresql+psycopg://buyerscout:buyerscout@127.0.0.1:5432/buyerscout_test
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v10.4.1

@@ -13,7 +13,7 @@ Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 - Provider keys listed in [DATA_SOURCES.md](DATA_SOURCES.md) are introduced in the phase that reads them.
 - GitHub Actions runs the offline suite without those keys.
 
-The local Compose password is a development default for PostgreSQL on the local machine. It is not a production credential and must not be reused outside local Compose.
+The local Compose password is a development default for PostgreSQL on the local machine. It is not a production credential and must not be reused outside local Compose. Persistence tests refuse every database except loopback `buyerscout_test` and `buyerscout_migration_test`. CI uses an ephemeral `buyerscout_test` database with that same local password. The API does not connect or migrate when `BUYERSCOUT_DATABASE_URL` is unset.
 
 ## Network exposure
 

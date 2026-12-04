@@ -1,0 +1,387 @@
+"""Session-scoped persistence. Callers commit through `transaction`."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.persistence.errors import PersistenceError
+from app.persistence.models import (
+    BuyingSignalRow,
+    ClaimEvidenceRow,
+    ClaimRow,
+    CompanyRoleRow,
+    CompanyRow,
+    EvidenceRow,
+    ResearchRunRow,
+    RoleEvidenceRow,
+    RunCompanyRow,
+)
+from app.persistence.records import (
+    BuyingSignalRecord,
+    ClaimRecord,
+    CompanyRecord,
+    CompanyRoleRecord,
+    EvidenceRecord,
+    NewBuyingSignal,
+    NewClaim,
+    NewCompany,
+    NewCompanyRole,
+    NewEvidence,
+    NewResearchRun,
+    NewRunCompany,
+    ProvenanceRecord,
+    ResearchRunRecord,
+    RunCompanyRecord,
+    assert_verified_evidence,
+)
+
+
+class ResearchStore:
+    """Write and read the run, company, evidence, claim, role, and signal rows."""
+
+    def __init__(self, session: Session, *, now: Callable[[], datetime] | None = None) -> None:
+        self._session = session
+        self._now = now or (lambda: datetime.now(UTC))
+
+    def create_run(self, draft: NewResearchRun) -> ResearchRunRecord:
+        """Insert a run and return it with its internal id."""
+        row = ResearchRunRow(
+            id=uuid4(),
+            created_at=self._now(),
+            started_at=None,
+            finished_at=None,
+            **draft.model_dump(),
+        )
+        self._session.add(row)
+        self._session.flush()
+        return _run_record(row)
+
+    def get_run(self, run_id: UUID) -> ResearchRunRecord | None:
+        """Return one run, or None when the id is unknown."""
+        row = self._session.get(ResearchRunRow, run_id)
+        if row is None:
+            return None
+        return _run_record(row)
+
+    def create_company(self, draft: NewCompany) -> CompanyRecord:
+        """Insert a company. The id is new even when the domain is absent."""
+        moment = self._now()
+        row = CompanyRow(
+            id=uuid4(),
+            created_at=moment,
+            updated_at=moment,
+            **draft.model_dump(),
+        )
+        self._session.add(row)
+        self._session.flush()
+        return _company_record(row)
+
+    def get_company(self, company_id: UUID) -> CompanyRecord | None:
+        """Return one company by its internal id."""
+        row = self._session.get(CompanyRow, company_id)
+        if row is None:
+            return None
+        return _company_record(row)
+
+    def add_evidence(self, draft: NewEvidence) -> EvidenceRecord:
+        """Attach evidence to a company inside one run."""
+        self._require_pair(draft.run_id, draft.company_id)
+        row = EvidenceRow(id=uuid4(), **draft.model_dump())
+        self._session.add(row)
+        self._session.flush()
+        return _evidence_record(row)
+
+    def list_evidence(self, *, run_id: UUID, company_id: UUID) -> list[EvidenceRecord]:
+        """Return evidence for one company in one run, oldest retrieval first."""
+        rows = self._session.scalars(
+            select(EvidenceRow)
+            .where(EvidenceRow.run_id == run_id, EvidenceRow.company_id == company_id)
+            .order_by(EvidenceRow.retrieved_at, EvidenceRow.id)
+        )
+        return [_evidence_record(row) for row in rows]
+
+    def add_claim(self, draft: NewClaim) -> ClaimRecord:
+        """Store a claim and the evidence ids it cites."""
+        evidence = self._load_evidence(draft.run_id, draft.company_id, draft.evidence_ids)
+        assert_verified_evidence(draft.status, [row.source_type for row in evidence])
+        row = ClaimRow(
+            id=uuid4(),
+            company_id=draft.company_id,
+            run_id=draft.run_id,
+            claim_type=draft.claim_type,
+            value=draft.value,
+            status=draft.status,
+            provenance=draft.provenance.model_dump(),
+        )
+        self._session.add(row)
+        self._session.flush()
+        for item in evidence:
+            self._session.add(ClaimEvidenceRow(claim_id=row.id, evidence_id=item.id))
+        self._session.flush()
+        return _claim_record(row, draft.evidence_ids)
+
+    def list_claims(self, *, run_id: UUID, company_id: UUID) -> list[ClaimRecord]:
+        """Return claims for one company in one run."""
+        rows = self._session.scalars(
+            select(ClaimRow)
+            .where(ClaimRow.run_id == run_id, ClaimRow.company_id == company_id)
+            .order_by(ClaimRow.id)
+        )
+        return [_claim_record(row, self._claim_evidence_ids(row.id)) for row in rows]
+
+    def add_roles(self, drafts: list[NewCompanyRole]) -> list[CompanyRoleRecord]:
+        """Store every role. One company may have more than one."""
+        stored: list[CompanyRoleRecord] = []
+        for draft in drafts:
+            evidence = self._load_evidence(draft.run_id, draft.company_id, draft.evidence_ids)
+            row = CompanyRoleRow(
+                id=uuid4(),
+                company_id=draft.company_id,
+                run_id=draft.run_id,
+                role=draft.role,
+                status=draft.status,
+                provenance=draft.provenance.model_dump(),
+            )
+            self._session.add(row)
+            self._session.flush()
+            for item in evidence:
+                self._session.add(RoleEvidenceRow(role_id=row.id, evidence_id=item.id))
+            stored.append(_role_record(row, draft.evidence_ids))
+        self._session.flush()
+        return stored
+
+    def list_roles(self, *, run_id: UUID, company_id: UUID) -> list[CompanyRoleRecord]:
+        """Return role assignments for one company in one run."""
+        rows = self._session.scalars(
+            select(CompanyRoleRow)
+            .where(CompanyRoleRow.run_id == run_id, CompanyRoleRow.company_id == company_id)
+            .order_by(CompanyRoleRow.role)
+        )
+        return [_role_record(row, self._role_evidence_ids(row.id)) for row in rows]
+
+    def add_buying_signal(self, draft: NewBuyingSignal) -> BuyingSignalRecord:
+        """Store a signal that cites evidence from the same company and run."""
+        self._load_evidence(draft.run_id, draft.company_id, [draft.evidence_id])
+        row = BuyingSignalRow(id=uuid4(), **draft.model_dump())
+        self._session.add(row)
+        self._session.flush()
+        return _signal_record(row)
+
+    def list_buying_signals(self, *, run_id: UUID, company_id: UUID) -> list[BuyingSignalRecord]:
+        """Return signals for one company in one run."""
+        rows = self._session.scalars(
+            select(BuyingSignalRow)
+            .where(BuyingSignalRow.run_id == run_id, BuyingSignalRow.company_id == company_id)
+            .order_by(BuyingSignalRow.id)
+        )
+        return [_signal_record(row) for row in rows]
+
+    def save_run_company(self, draft: NewRunCompany) -> RunCompanyRecord:
+        """Store the per-run qualification view."""
+        self._require_pair(draft.run_id, draft.company_id)
+        row = RunCompanyRow(**draft.model_dump())
+        self._session.add(row)
+        self._session.flush()
+        return RunCompanyRecord.model_validate(
+            {
+                "run_id": row.run_id,
+                "company_id": row.company_id,
+                "qualification": row.qualification,
+                "score_earned": row.score_earned,
+                "score_applicable": row.score_applicable,
+                "component_scores": dict(row.component_scores),
+                "explanation": row.explanation,
+                "product_relevance_summary": row.product_relevance_summary,
+            }
+        )
+
+    def _require_pair(self, run_id: UUID, company_id: UUID) -> None:
+        if self._session.get(ResearchRunRow, run_id) is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        if self._session.get(CompanyRow, company_id) is None:
+            message = "company does not exist"
+            raise PersistenceError(message)
+
+    def _load_evidence(
+        self,
+        run_id: UUID,
+        company_id: UUID,
+        evidence_ids: list[UUID],
+    ) -> list[EvidenceRow]:
+        if not evidence_ids:
+            return []
+        rows = list(
+            self._session.scalars(select(EvidenceRow).where(EvidenceRow.id.in_(evidence_ids)))
+        )
+        found = {row.id for row in rows}
+        if found != set(evidence_ids):
+            message = "evidence does not exist"
+            raise PersistenceError(message)
+        if any(row.run_id != run_id or row.company_id != company_id for row in rows):
+            message = "evidence belongs to a different company or run"
+            raise PersistenceError(message)
+        by_id = {row.id: row for row in rows}
+        return [by_id[item] for item in evidence_ids]
+
+    def _claim_evidence_ids(self, claim_id: UUID) -> list[UUID]:
+        rows = self._session.scalars(
+            select(ClaimEvidenceRow.evidence_id).where(ClaimEvidenceRow.claim_id == claim_id)
+        )
+        return list(rows)
+
+    def _role_evidence_ids(self, role_id: UUID) -> list[UUID]:
+        rows = self._session.scalars(
+            select(RoleEvidenceRow.evidence_id).where(RoleEvidenceRow.role_id == role_id)
+        )
+        return list(rows)
+
+
+def build_engine(database_url: str) -> Engine:
+    """Create an engine. The caller disposes it."""
+    from sqlalchemy import create_engine
+
+    return create_engine(normalize_database_url(database_url), pool_pre_ping=True)
+
+
+def build_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """Return a session factory that does not expire objects after commit."""
+    return sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+
+
+@contextmanager
+def transaction(factory: sessionmaker[Session]) -> Iterator[ResearchStore]:
+    """Commit on success and roll back when the body raises."""
+    session = factory()
+    try:
+        yield ResearchStore(session)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def normalize_database_url(database_url: str) -> str:
+    """Use the psycopg driver without changing the database name."""
+    if database_url.startswith("postgresql+psycopg://"):
+        return database_url
+    if database_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
+    message = "database URL must start with postgresql:// or postgresql+psycopg://"
+    raise PersistenceError(message)
+
+
+def _run_record(row: ResearchRunRow) -> ResearchRunRecord:
+    return ResearchRunRecord.model_validate(
+        {
+            "id": row.id,
+            "industry_id": row.industry_id,
+            "industry_pack_version": row.industry_pack_version,
+            "industry_pack_hash": row.industry_pack_hash,
+            "status": row.status,
+            "input_payload": dict(row.input_payload),
+            "stop_reason": row.stop_reason,
+            "error_code": row.error_code,
+            "budgets": dict(row.budgets),
+            "usage": dict(row.usage),
+            "created_at": row.created_at,
+            "started_at": row.started_at,
+            "finished_at": row.finished_at,
+        }
+    )
+
+
+def _company_record(row: CompanyRow) -> CompanyRecord:
+    return CompanyRecord.model_validate(
+        {
+            "id": row.id,
+            "canonical_name": row.canonical_name,
+            "canonical_domain": row.canonical_domain,
+            "alternative_names": list(row.alternative_names),
+            "alternative_domains": list(row.alternative_domains),
+            "parent_company_id": row.parent_company_id,
+            "website_url": row.website_url,
+            "us_presence": row.us_presence,
+            "description": row.description,
+            "geographies": list(row.geographies),
+            "products_and_services": list(row.products_and_services),
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
+    )
+
+
+def _evidence_record(row: EvidenceRow) -> EvidenceRecord:
+    return EvidenceRecord.model_validate(
+        {
+            "id": row.id,
+            "company_id": row.company_id,
+            "run_id": row.run_id,
+            "url": row.url,
+            "registrable_domain": row.registrable_domain,
+            "source_type": row.source_type,
+            "published_at": row.published_at,
+            "retrieved_at": row.retrieved_at,
+            "last_verified_at": row.last_verified_at,
+            "expires_at": row.expires_at,
+            "freshness_policy": row.freshness_policy,
+            "content_hash": row.content_hash,
+            "excerpt": row.excerpt,
+            "http_status": row.http_status,
+            "provider": row.provider,
+            "byte_length": row.byte_length,
+        }
+    )
+
+
+def _claim_record(row: ClaimRow, evidence_ids: list[UUID]) -> ClaimRecord:
+    return ClaimRecord.model_validate(
+        {
+            "id": row.id,
+            "company_id": row.company_id,
+            "run_id": row.run_id,
+            "claim_type": row.claim_type,
+            "value": row.value,
+            "status": row.status,
+            "evidence_ids": evidence_ids,
+            "provenance": ProvenanceRecord.model_validate(row.provenance),
+        }
+    )
+
+
+def _role_record(row: CompanyRoleRow, evidence_ids: list[UUID]) -> CompanyRoleRecord:
+    return CompanyRoleRecord.model_validate(
+        {
+            "id": row.id,
+            "company_id": row.company_id,
+            "run_id": row.run_id,
+            "role": row.role,
+            "status": row.status,
+            "evidence_ids": evidence_ids,
+            "provenance": ProvenanceRecord.model_validate(row.provenance),
+        }
+    )
+
+
+def _signal_record(row: BuyingSignalRow) -> BuyingSignalRecord:
+    return BuyingSignalRecord.model_validate(
+        {
+            "id": row.id,
+            "company_id": row.company_id,
+            "run_id": row.run_id,
+            "signal_type": row.signal_type,
+            "directness": row.directness,
+            "strength": row.strength,
+            "source_date": row.source_date,
+            "evidence_id": row.evidence_id,
+            "summary": row.summary,
+        }
+    )

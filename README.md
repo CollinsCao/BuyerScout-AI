@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. It uses fake providers. Buyer discovery, company research, and ranking are not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. It uses fake providers. Buyer discovery, company research, and ranking are not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 3 provider ports on `feat/phase-03-provider-ports` |
+| Phase | 4 persistence on `feat/phase-04-persistence` |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -143,6 +143,24 @@ From `backend/`, the same four commands cover Phases 1–3. Local results on 202
 | API image smoke test | `GET /health` 200, `GET /ready` 503 `not_configured`, product intelligence `analysis_source` `fake_provider` |
 
 The image was built with `docker build -f backend/Dockerfile .`. The temporary container was removed after the smoke test. PostgreSQL was not started.
+
+## Phase 4 persistence
+
+Research runs, companies, evidence, claims, roles, and buying signals are stored in PostgreSQL. A company id is an internal UUID. Score components are integers. The API still starts when `BUYERSCOUT_DATABASE_URL` is unset, and startup does not run a migration.
+
+From `backend/` on 2026-12-04, Python 3.12.16 and uv 0.13.10:
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Resolved 42 packages and checked 40 |
+| `uv run pytest` without a test database | 163 passed, 5 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 168 passed |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 29 source files |
+| `git diff --check` | No whitespace errors |
+| `docker compose config --quiet` | Configuration parsed |
+
+The five skipped tests are the PostgreSQL integration tests. They run when `BUYERSCOUT_TEST_DATABASE_URL` names loopback `buyerscout_test`. Those tests are fixture round trips, not live-provider results.
 
 ## How to work in this repository
 

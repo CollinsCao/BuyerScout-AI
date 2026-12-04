@@ -1,6 +1,6 @@
 # Phase 3 — Provider ports and safe fetch
 
-Status: Implemented on 2026-12-03. Review fixes are on the same branch. Do not start company discovery.
+Status: Merged on 2026-12-04. Do not start company discovery from this plan.
 Last updated: 2026-12-03.
 
 Roadmap: [../ROADMAP.md](../ROADMAP.md). This phase keeps the existing phase numbers. It does not add company discovery.
