@@ -42,7 +42,7 @@ The architecture table is unchanged. Phase 3 enforces these operation ceilings, 
 
 There is no separate procurement cap and no dollar price. Fetch calls cannot exceed the pages that the existing company and page caps allow. Each attempt, including a retry, counts as an attempted operation and is not refunded. A reservation that is released before the call starts is not an attempt. Policy rejections made before a provider call, including SSRF and denylist blocks, do not consume the provider budget.
 
-`ProviderRegistry` does not keep one ledger for the process. `open_run(run_id)` returns a `ProviderRun` with a new `BudgetLedger`. Calls on that object share it, including concurrent calls. A second `open_run`, even with the same id, gets another ledger. This is the run scope a later research API should keep. It is not that API.
+`ProviderRegistry` does not keep one ledger for the process. `open_run(run_id)` returns a `ProviderRun` with a new `BudgetLedger`. Calls on that object share it, including concurrent calls. A second `open_run`, even with the same id, gets another ledger. This is the run scope a later research API should keep. It is not that API. Limits passed to `open_run` may only be lower than or equal to the registry limits. A search or procurement request cannot name a different run from the `ProviderRun` that executes it.
 
 A started attempt is settled exactly once. `ProviderError`, an unexpected exception, and `asyncio.CancelledError` all record the failure. Cancellation is re-raised and does not continue the retry loop. A started attempt is not released back to the budget.
 
@@ -76,11 +76,11 @@ From `backend/` on 2026-12-03, after the review fixes, Python 3.12.16 and uv 0.1
 | Command | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 38 packages and checked 36 |
-| `uv run pytest` | 156 passed |
+| `uv run pytest` | 158 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | No issues in 24 source files |
 | `git diff --check` | No whitespace errors |
 
-The 156 tests include the 12 Phase 2 offline home-appliance cases and the Phase 3 provider, URL, budget, retry, logging, and review-regression tests. Those provider tests use fixtures. They are not live search, fetch, procurement, or model-accuracy results. `docker compose config` was not rerun for this review fix.
+The 158 tests include the 12 Phase 2 offline home-appliance cases and the Phase 3 provider, URL, budget, retry, logging, and review-regression tests. Those provider tests use fixtures. They are not live search, fetch, procurement, or model-accuracy results. `docker compose config` was not rerun for this review fix.
 
 The earlier Phase 3 commit built the API image `buyerscout-api:phase3-review` from the repository root. This review fix did not rebuild it. A temporary container published `127.0.0.1:18766`. `GET /health` returned 200 `{"status":"ok","service":"buyerscout-api","version":"0.1.0"}`. `GET /ready` returned 503 `{"status":"unavailable","database":"not_configured"}`. `POST /api/v1/product-intelligence` returned `analysis_source: fake_provider`. With the process working directory set to `/tmp`, the pack loaded from `/srv/buyerscout/config/industries`. The temporary container was stopped and removed. PostgreSQL was not started.

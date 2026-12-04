@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Literal, cast
 
 from app.core.config import Settings
 from app.core.logging import log_provider_operation
@@ -111,7 +111,9 @@ class ProviderRegistry:
         if run_id.strip() == "" or len(run_id) > 80:
             message = "run id is invalid"
             raise ProviderError(message, code="validation_error")
-        budget = BudgetLedger(limits or self.limits)
+        requested = limits or self.limits
+        _require_within_approved(requested, self.limits)
+        budget = BudgetLedger(requested)
         ceiling = self.clock.monotonic() + budget.limits.max_runtime_seconds
         resolved_deadline = ceiling if deadline is None or deadline > ceiling else deadline
         return ProviderRun(self, run_id, budget, resolved_deadline)
@@ -137,11 +139,12 @@ class ProviderRun:
         if request.limit > self._registry.request_policy.max_results_per_query:
             message = "search limit exceeds the configured maximum"
             raise ProviderError(message, code="validation_error")
+        owned = _bind_run(request, self.run_id)
 
         async def invoke(_attempt: int) -> SearchResponse:
             return await with_timeout(
-                self._registry.search_provider.search(request),
-                request.timeout_seconds,
+                self._registry.search_provider.search(owned),
+                owned.timeout_seconds,
             )
 
         return await self._run("search", "fake_search", None, invoke)
@@ -191,11 +194,12 @@ class ProviderRun:
 
     async def search_opportunities(self, request: ProcurementRequest) -> ProcurementResponse:
         """Query the configured procurement provider."""
+        owned = _bind_run(request, self.run_id)
 
         async def invoke(_attempt: int) -> ProcurementResponse:
             return await with_timeout(
-                self._registry.procurement_provider.search_opportunities(request),
-                request.timeout_seconds,
+                self._registry.procurement_provider.search_opportunities(owned),
+                owned.timeout_seconds,
             )
 
         return await self._run("procurement", "fake_procurement", None, invoke)
@@ -321,6 +325,26 @@ def build_providers(
         sleep=sleep if sleep is not None else asyncio.sleep,
         jitter=jitter if jitter is not None else _no_jitter,
     )
+
+
+def _bind_run[T: SearchRequest | ProcurementRequest](request: T, run_id: str) -> T:
+    """Keep the provider request on the run that owns the budget."""
+    if request.run_id is None:
+        return cast(T, request.model_copy(update={"run_id": run_id}))
+    if request.run_id != run_id:
+        message = "request run id does not match the owning run"
+        raise ProviderError(message, code="validation_error")
+    return request
+
+
+def _require_within_approved(requested: BudgetLimits, approved: BudgetLimits) -> None:
+    """Reject a run limit that is higher than the limit approved for the registry."""
+    for name in type(requested).model_fields:
+        requested_value = getattr(requested, name)
+        approved_value = getattr(approved, name)
+        if isinstance(requested_value, int) and requested_value > approved_value:
+            message = f"{name} exceeds the approved limit"
+            raise ProviderError(message, code="validation_error")
 
 
 def _connection_target(target: ValidatedTarget) -> ConnectionTarget:

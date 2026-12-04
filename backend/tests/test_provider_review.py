@@ -12,9 +12,9 @@ from tests.network_guard import block_network as _block_network
 from app.core.config import Settings
 from app.core.logging import configure_logging
 from app.providers.budget import BudgetLimits
-from app.providers.contracts import ConnectionTarget, SearchRequest
+from app.providers.contracts import ConnectionTarget, ProcurementRequest, SearchRequest
 from app.providers.errors import ProviderError
-from app.providers.fakes import FakePageFetchProvider, FakeSearchProvider
+from app.providers.fakes import FakePageFetchProvider, FakeProcurementProvider, FakeSearchProvider
 from app.providers.registry import build_providers
 from app.providers.url_policy import UrlPolicy
 
@@ -64,7 +64,7 @@ class RateLimitOnce:
 
 
 def _search() -> SearchRequest:
-    return SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5, run_id="run-1")
+    return SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
 
 
 @pytest.fixture(autouse=True)
@@ -251,3 +251,51 @@ async def test_logs_keep_the_attempt_number_apart_from_budget_consumption(
     assert lines[0]["run_id"] == "run-log"
     assert "url" not in lines[0]
     assert "body" not in lines[0]
+
+
+@pytest.mark.asyncio
+async def test_requests_cannot_claim_a_different_run_from_their_owner() -> None:
+    search = FakeSearchProvider(scenario="success")
+    procurement = FakeProcurementProvider(scenario="success")
+    registry = build_providers(Settings(), search=search, procurement=procurement)
+    run = registry.open_run("run-owner")
+
+    with pytest.raises(ProviderError) as search_mismatch:
+        await run.search(
+            SearchRequest(
+                query="dishwasher importer",
+                limit=5,
+                timeout_seconds=5,
+                run_id="run-other",
+            )
+        )
+    with pytest.raises(ProviderError) as procurement_mismatch:
+        await run.search_opportunities(
+            ProcurementRequest(query="dishwasher", limit=5, timeout_seconds=5, run_id="run-other")
+        )
+    found = await run.search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    notices = await run.search_opportunities(
+        ProcurementRequest(query="dishwasher", limit=5, timeout_seconds=5)
+    )
+
+    assert search_mismatch.value.code == "validation_error"
+    assert procurement_mismatch.value.code == "validation_error"
+    assert search.calls[0].run_id == "run-owner"
+    assert procurement.calls[0].run_id == "run-owner"
+    assert found.provider_mode == "fake"
+    assert notices.provider_mode == "fake"
+    assert run.budget.attempted["search"] == 1
+    assert run.budget.attempted["procurement"] == 1
+
+
+def test_caller_limits_cannot_exceed_the_registry_limits() -> None:
+    registry = build_providers(Settings(), limits=BudgetLimits(max_search_queries=2))
+
+    with pytest.raises(ProviderError) as captured:
+        registry.open_run("run-capped", limits=BudgetLimits(max_search_queries=3))
+
+    assert captured.value.code == "validation_error"
+    lowered = registry.open_run("run-capped", limits=BudgetLimits(max_search_queries=1))
+    assert lowered.budget.limits.max_search_queries == 1
