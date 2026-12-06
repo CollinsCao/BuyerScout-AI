@@ -36,13 +36,13 @@ From `backend/` on 2026-12-04, Python 3.12.16 and uv 0.13.10. The integration da
 | Command | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 42 packages and checked 40 |
-| `uv run pytest` without a test database URL | 163 passed, 5 skipped |
-| `uv run pytest` with `BUYERSCOUT_TEST_DATABASE_URL` | 168 passed |
+| `uv run pytest` without a test database URL | 163 passed, 7 skipped |
+| `uv run pytest` with `BUYERSCOUT_TEST_DATABASE_URL` | 170 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | No issues in 29 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
 
-The skipped tests are the PostgreSQL integration tests. The 168 passed tests include those integration tests, the 12 offline home-appliance cases, and the provider fixture tests. None of them are live search, fetch, procurement, or model-accuracy results.
+The skipped tests are the PostgreSQL integration tests. A run score cannot store a negative component or an earned total above the applicable maximum. Role and signal evidence must belong to the same company and run as the claim path. Concurrent inserts of one canonical domain leave a single company.
 
 The API still starts without `BUYERSCOUT_DATABASE_URL`. It does not open a connection or run a migration during startup. Apply revision `0001_initial` with Alembic only against the database you intend to migrate.

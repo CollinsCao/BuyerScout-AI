@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
@@ -341,6 +342,70 @@ def test_transaction_rolls_back_after_a_failure(store_factory: object) -> None:
             raise RuntimeError(message)
     with transaction(factory) as store:
         assert store.get_run(run_id) is None
+
+
+def test_role_and_signal_evidence_cannot_cross_a_run(store_factory: object) -> None:
+    factory = _factory(store_factory)
+    with transaction(factory) as store:
+        first = store.create_run(_run())
+        second = store.create_run(_run())
+        company = store.create_company(NewCompany(canonical_name="Bounded Buyer"))
+        evidence = store.add_evidence(
+            _evidence(company.id, first.id, "https://buyer.example/catalog")
+        )
+    role = NewCompanyRole(
+        company_id=company.id,
+        run_id=second.id,
+        role="importer",
+        status="verified",
+        evidence_ids=[evidence.id],
+        provenance=_provenance(),
+    )
+    signal = NewBuyingSignal(
+        company_id=company.id,
+        run_id=second.id,
+        signal_type="new_facility",
+        directness="indirect",
+        strength="low",
+        source_date=date(2026, 1, 2),
+        evidence_id=evidence.id,
+        summary="A facility page from another run.",
+    )
+    with pytest.raises(PersistenceError, match="different company or run"):
+        with transaction(factory) as store:
+            store.add_roles([role])
+    with pytest.raises(PersistenceError, match="different company or run"):
+        with transaction(factory) as store:
+            store.add_buying_signal(signal)
+
+
+def test_concurrent_company_creation_keeps_one_canonical_domain(store_factory: object) -> None:
+    factory = _factory(store_factory)
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def attempt() -> None:
+        barrier.wait()
+        try:
+            with transaction(factory) as store:
+                store.create_company(
+                    NewCompany(canonical_name="Race Buyer", canonical_domain="race.example")
+                )
+        except IntegrityError:
+            outcomes.append("rejected")
+        else:
+            outcomes.append("created")
+
+    workers = [threading.Thread(target=attempt) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert sorted(outcomes) == ["created", "rejected"]
+    with transaction(factory) as store:
+        kept = store.create_company(NewCompany(canonical_name="Different", canonical_domain=None))
+        assert kept.id is not None
 
 
 def _factory(value: object) -> object:

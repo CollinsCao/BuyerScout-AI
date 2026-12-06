@@ -173,7 +173,13 @@ class RunCompanyRow(Base):
     """Qualification and integer score components for one company in one run."""
 
     __tablename__ = "run_companies"
-    __table_args__ = (CheckConstraint(_QUALIFICATION, name="ck_run_companies_qualification"),)
+    __table_args__ = (
+        CheckConstraint(_QUALIFICATION, name="ck_run_companies_qualification"),
+        CheckConstraint(
+            "score_earned >= 0 AND score_applicable >= 0 AND score_earned <= score_applicable",
+            name="ck_run_companies_score",
+        ),
+    )
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

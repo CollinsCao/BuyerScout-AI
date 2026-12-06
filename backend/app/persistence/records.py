@@ -271,7 +271,17 @@ class NewRunCompany(BaseModel):
     @classmethod
     def components_are_exact_integers(cls, value: dict[str, int]) -> dict[str, int]:
         _reject_non_integers(value)
+        if any(item < 0 for item in value.values()):
+            message = "component scores cannot be negative"
+            raise ValueError(message)
         return value
+
+    @model_validator(mode="after")
+    def earned_points_fit_the_applicable_maximum(self) -> NewRunCompany:
+        if self.score_earned > self.score_applicable:
+            message = "earned points cannot exceed the applicable maximum"
+            raise ValueError(message)
+        return self
 
 
 class RunCompanyRecord(NewRunCompany):

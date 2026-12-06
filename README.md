@@ -153,14 +153,14 @@ From `backend/` on 2026-12-04, Python 3.12.16 and uv 0.13.10:
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 42 packages and checked 40 |
-| `uv run pytest` without a test database | 163 passed, 5 skipped |
-| `uv run pytest` with the isolated `buyerscout_test` database | 168 passed |
+| `uv run pytest` without a test database | 163 passed, 7 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 170 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 29 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
 
-The five skipped tests are the PostgreSQL integration tests. They run when `BUYERSCOUT_TEST_DATABASE_URL` names loopback `buyerscout_test`. Those tests are fixture round trips, not live-provider results.
+The seven skipped tests are the PostgreSQL integration tests. They run when `BUYERSCOUT_TEST_DATABASE_URL` names loopback `buyerscout_test`. Those tests are fixture round trips, not live-provider results.
 
 ## How to work in this repository
 

@@ -44,6 +44,23 @@ def test_scores_and_budgets_reject_binary_floats() -> None:
             score_earned=1.2,  # type: ignore[arg-type]
             score_applicable=10,
         )
+    with pytest.raises(ValidationError, match="negative"):
+        NewRunCompany(
+            run_id=uuid4(),
+            company_id=uuid4(),
+            qualification="unqualified",
+            score_earned=0,
+            score_applicable=10,
+            component_scores={"product_relevance": -1},
+        )
+    with pytest.raises(ValidationError, match="applicable maximum"):
+        NewRunCompany(
+            run_id=uuid4(),
+            company_id=uuid4(),
+            qualification="unqualified",
+            score_earned=11,
+            score_applicable=10,
+        )
 
 
 def test_verified_claim_cannot_cite_a_search_snippet() -> None:
