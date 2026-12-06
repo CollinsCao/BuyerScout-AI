@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "BuyerScout AI API foundation"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.14",
     "fastapi>=0.115",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0.4",
+    "sqlalchemy>=2.0",
     "uvicorn>=0.32",
 ]
 
@@ -32,6 +34,9 @@ packages = ["app"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = [
+    "integration: requires the isolated buyerscout_test database",
+]
 
 [tool.ruff]
 target-version = "py312"
