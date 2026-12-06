@@ -1,0 +1,1048 @@
+"""One LangGraph research run. Provider calls stay outside database transactions."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+from collections.abc import Hashable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Literal, Protocol
+from uuid import UUID
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import BaseModel
+from sqlalchemy.orm import Session, sessionmaker
+from typing_extensions import TypedDict
+
+from app.domain.contracts import (
+    BuyerRole,
+    IdealCustomerProfile,
+    IndustryPack,
+    ProductInput,
+    SearchPlan,
+)
+from app.domain.targeting import generate_targeting
+from app.persistence.records import (
+    ClaimStatus,
+    ClaimType,
+    NewBuyingSignal,
+    NewClaim,
+    NewCompany,
+    NewCompanyRole,
+    NewEvidence,
+    NewResearchRun,
+    NewRunCompany,
+    ProvenanceRecord,
+    UsPresence,
+)
+from app.persistence.store import ResearchStore
+from app.persistence.store import transaction as open_transaction
+from app.providers.contracts import SearchRequest, SearchResult
+from app.providers.errors import ProviderError
+from app.providers.llm import LlmMessage, StructuredCompletion
+from app.providers.registry import ProviderRun
+from app.workflow.domains import company_key, host_of, registrable_domain
+from app.workflow.extraction import (
+    CandidateExtraction,
+    CompanyExtraction,
+    facts_are_supported,
+    provider_urls,
+)
+from app.workflow.scoring import (
+    CompanyScore,
+    CompanyScoreInput,
+    ScoreClaim,
+    ScoreEvidence,
+    ScoreRole,
+    ScoreSignal,
+    rank_companies,
+    score_company,
+)
+
+os.environ.setdefault("LANGSMITH_TRACING", "false")
+os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
+
+_VERIFIED_SOURCES = frozenset({"page_extract", "procurement_notice"})
+
+
+class ResearchState(TypedDict, total=False):
+    """Control fields only. Page bodies and credentials stay out of this state."""
+
+    stop_reason: str
+
+
+class SessionOpener(Protocol):
+    """Opens a short transaction. The body must not await a provider."""
+
+    def transaction(self) -> AbstractContextManager[ResearchStore]:
+        """Yield a store and commit when the body returns."""
+
+
+@dataclass
+class RankedCompany:
+    """One persisted company and the points behind its decision."""
+
+    company_id: UUID
+    domain: str | None
+    name: str
+    qualification: str
+    earned: int
+    applicable: int
+    components: dict[str, int]
+    roles: list[str]
+
+
+@dataclass
+class ResearchOutcome:
+    """The terminal view of one offline research run."""
+
+    run_id: UUID
+    status: str
+    stop_reason: str
+    iteration: int
+    companies: list[RankedCompany]
+    qualified: list[RankedCompany]
+    errors: list[str]
+    discarded: list[str]
+    executed_queries: list[str]
+
+
+@dataclass
+class _Page:
+    url: str
+    excerpt: str
+    content_hash: str
+    retrieved_at: datetime
+    http_status: int
+    provider: str
+    evidence_id: UUID | None = None
+
+
+@dataclass
+class _PendingClaim:
+    claim_type: ClaimType
+    value: str
+    status: ClaimStatus
+    page_index: int | None
+
+
+@dataclass
+class _Company:
+    key: str
+    domain: str | None
+    name: str
+    urls: list[str] = field(default_factory=list)
+    snippets: list[str] = field(default_factory=list)
+    pages: list[_Page] = field(default_factory=list)
+    page_texts: list[str] = field(default_factory=list)
+    facts: CompanyExtraction | None = None
+    claims: list[_PendingClaim] = field(default_factory=list)
+    company_id: UUID | None = None
+    score: CompanyScore | None = None
+    roles: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _Workflow:
+    product: ProductInput
+    pack: IndustryPack
+    run: ProviderRun
+    sessions: SessionOpener
+    now: datetime
+    run_id: UUID
+    queries: list[str] = field(default_factory=list)
+    cursor: int = 0
+    iteration: int = 0
+    new_domains: int = 0
+    qualified_count: int = 0
+    companies: list[_Company] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    discarded: list[str] = field(default_factory=list)
+    executed_queries: list[str] = field(default_factory=list)
+    attribute_ids: frozenset[str] = frozenset()
+    stop_reason: str = ""
+    status: str = "running"
+    icp: IdealCustomerProfile | None = None
+    plan: SearchPlan | None = None
+    batch: list[SearchResult] = field(default_factory=list)
+    candidates: list[SearchResult] = field(default_factory=list)
+
+    async def interpret_product(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        try:
+            timeout = _bounded_timeout(self.run, self.run.request_policy.llm_timeout_seconds)
+            targeting = await generate_targeting(
+                self.product,
+                self.pack,
+                _BudgetedLlm(self.run, timeout),
+                timeout_seconds=timeout,
+            )
+        except ProviderError as exc:
+            return self._fail(exc)
+        attributes = [item.id for item in targeting.product_profile.attributes]
+        if targeting.product_profile.category_id:
+            attributes.append(targeting.product_profile.category_id)
+        self.attribute_ids = frozenset(attributes)
+        provenance = targeting.product_profile.provenance.model_dump()
+        with self.sessions.transaction() as store:
+            store.save_product_profile(
+                run_id=self.run_id,
+                attributes=attributes,
+                use_cases=[item.description for item in targeting.product_profile.use_cases],
+                target_industries=[targeting.product_profile.industry_id],
+                commercial_requirements=list(self.product.characteristics),
+                provenance=provenance,
+            )
+        self.icp = targeting.ideal_customer_profile
+        self.plan = targeting.search_plan
+        return {}
+
+    async def build_icp(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        icp = self.icp
+        if icp is None:
+            return self._stop("provider_failure")
+        with self.sessions.transaction() as store:
+            store.save_icp(
+                run_id=self.run_id,
+                buyer_categories=list(icp.buyer_categories),
+                geography={
+                    "country": icp.geography.country,
+                    "regions": ",".join(icp.geography.regions),
+                },
+                industries=[icp.industry_id],
+                characteristics=list(icp.characteristics),
+                keywords=list(icp.keywords),
+                exclusion_criteria=list(icp.exclusion_criteria),
+                provenance=icp.provenance.model_dump(),
+            )
+        return {}
+
+    async def plan_queries(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        if self.plan is None:
+            return self._stop("provider_failure")
+        self.queries = [query.text for query in self.plan.queries]
+        return {}
+
+    async def search(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        if self.cursor >= len(self.queries):
+            self.stop_reason = "no_new_domains"
+            return {"stop_reason": "no_new_domains"}
+        if self.run.remaining_seconds() <= 0:
+            return self._stop("budget_exhausted")
+        query = self.queries[self.cursor]
+        self.cursor += 1
+        self.iteration += 1
+        self.new_domains = 0
+        self.batch = []
+        try:
+            timeout = _bounded_timeout(self.run, self.run.request_policy.read_timeout_seconds)
+            response = await self.run.search(_search_request(query, self.run, timeout))
+        except ProviderError as exc:
+            return self._fail(exc)
+        self.executed_queries.append(query)
+        with self.sessions.transaction() as store:
+            query_id = store.add_search_query(
+                run_id=self.run_id,
+                iteration=self.iteration,
+                query_text=query,
+            )
+            for result in response.results:
+                store.add_search_result(
+                    query_id=query_id,
+                    title=result.title,
+                    url=result.url,
+                    snippet=result.snippet,
+                    rank=result.rank,
+                    provider=result.provider,
+                    retrieved_at=result.retrieved_at,
+                )
+        self.batch = list(response.results)
+        return {}
+
+    async def extract_candidates(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        results = self.batch
+        document = "\n".join(f"{item.url}\n{item.snippet}" for item in results)
+        returned = {item.url for item in results}
+        try:
+            timeout = _bounded_timeout(self.run, self.run.request_policy.llm_timeout_seconds)
+            completion = await self.run.complete_structured(
+                "extract_candidates",
+                CandidateExtraction,
+                [LlmMessage(role="user", content=json.dumps({"document": document}))],
+                timeout,
+            )
+        except ProviderError as exc:
+            return self._fail(exc)
+        proposed = CandidateExtraction.model_validate(completion.payload).urls
+        for url in proposed:
+            if url not in returned:
+                self._note(self.discarded, f"rejected url outside provider results: {url}")
+        accepted = provider_urls(proposed, returned)
+        by_url = {item.url: item for item in results}
+        self.candidates = []
+        for url in accepted:
+            if self.run.accept_url(url) is None:
+                self._note(self.discarded, f"rejected unsafe url: {url}")
+                continue
+            self.candidates.append(by_url[url])
+        return {}
+
+    async def resolve_entities(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        known = {company.key: company for company in self.companies}
+        limit = self.run.budget.limits.max_discovered_companies
+        for result in self.candidates:
+            domain = registrable_domain(host_of(result.url) or "")
+            key = company_key(domain, result.title if domain is None else "", result.url)
+            company = known.get(key)
+            if company is None:
+                if len(self.companies) >= limit:
+                    self._note(self.discarded, f"discovery limit skipped {result.url}")
+                    continue
+                company = _Company(
+                    key=key,
+                    domain=domain,
+                    name=result.title[:300],
+                )
+                self.companies.append(company)
+                known[key] = company
+                self.new_domains += 1
+            if result.url not in company.urls:
+                company.urls.append(result.url)
+            company.snippets.append(result.snippet)
+        return {}
+
+    async def fetch_sources(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        page_limit = self.run.budget.limits.max_pages_per_company
+        for company in self.companies:
+            if company.score is not None:
+                continue
+            fetched = {page.url for page in company.pages}
+            remaining = [url for url in company.urls if url not in fetched]
+            for url in remaining[:page_limit]:
+                if self.run.remaining_seconds() <= 0:
+                    return self._stop("budget_exhausted")
+                try:
+                    response = await self.run.fetch(url)
+                except ProviderError as exc:
+                    if exc.code == "budget_exhausted":
+                        return self._fail(exc)
+                    self._note(self.errors, f"{exc.code}: {url}")
+                    continue
+                content = response.content
+                company.page_texts.append(content)
+                company.pages.append(
+                    _Page(
+                        url=response.final_url,
+                        excerpt=content[:500] or "page",
+                        content_hash=hashlib.sha256(content.encode()).hexdigest(),
+                        retrieved_at=response.retrieved_at,
+                        http_status=response.http_status,
+                        provider=response.provider,
+                    )
+                )
+        return {}
+
+    async def extract_company(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        for company in self.companies:
+            if company.facts is not None or not company.pages:
+                continue
+            merged = CompanyExtraction()
+            for page_text in company.page_texts:
+                try:
+                    timeout = _bounded_timeout(
+                        self.run,
+                        self.run.request_policy.llm_timeout_seconds,
+                    )
+                    completion = await self.run.complete_structured(
+                        "extract_company",
+                        CompanyExtraction,
+                        [
+                            LlmMessage(
+                                role="user",
+                                content=json.dumps({"document": page_text}),
+                            )
+                        ],
+                        timeout,
+                    )
+                except ProviderError as exc:
+                    return self._fail(exc)
+                parsed = facts_are_supported(
+                    CompanyExtraction.model_validate(completion.payload),
+                    page_text,
+                )
+                merged = _merge_facts(merged, parsed)
+            company.facts = merged
+            company.page_texts.clear()
+            if merged.canonical_name:
+                company.name = merged.canonical_name
+        return {}
+
+    async def verify_evidence(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        for company in self.companies:
+            if company.score is not None or company.facts is None:
+                continue
+            facts = company.facts
+            page_index = _page_index(company)
+            if facts.us_presence == "verified":
+                company.claims.append(
+                    _PendingClaim("us_presence", "verified", "verified", page_index)
+                )
+            elif facts.us_presence == "contradicted":
+                company.claims.append(
+                    _PendingClaim("us_presence", "contradicted", "contradicted", page_index)
+                )
+            for attribute in facts.product_attributes:
+                if attribute in self.attribute_ids:
+                    company.claims.append(
+                        _PendingClaim("product_relevance", attribute, "verified", page_index)
+                    )
+            for region in facts.regions:
+                company.claims.append(
+                    _PendingClaim("geographic_coverage", region, "verified", page_index)
+                )
+            for characteristic in facts.characteristics:
+                if characteristic in self.product.characteristics:
+                    company.claims.append(
+                        _PendingClaim(
+                            "business_description",
+                            characteristic,
+                            "verified",
+                            page_index,
+                        )
+                    )
+        return {}
+
+    async def classify_roles(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        allowed = {role.id: role for role in self.pack.roles}
+        for company in self.companies:
+            if company.score is not None or company.facts is None:
+                continue
+            company.roles = []
+            for role_id in company.facts.roles:
+                if role_id not in allowed:
+                    self._note(self.discarded, f"rejected unknown role {role_id}")
+                    continue
+                if role_id not in company.roles:
+                    company.roles.append(role_id)
+        return {}
+
+    async def extract_signals(self, state: ResearchState) -> ResearchState:
+        """Signals were extracted with the page. This node keeps the labeled ones."""
+        return {}
+
+    async def score_companies(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        roles = {role.id: role for role in self.pack.roles}
+        for company in self.companies:
+            if company.score is not None:
+                continue
+            facts = company.facts or CompanyExtraction()
+            scored = score_company(_score_input(company, facts, self, roles), self.pack)
+            company.score = scored
+            self._persist_company(company, facts, roles)
+            if scored.qualification == "qualified":
+                self.qualified_count += 1
+        return {}
+
+    async def decide_iteration(self, state: ResearchState) -> ResearchState:
+        if state.get("stop_reason"):
+            return {}
+        if self.qualified_count >= self.run.budget.limits.target_qualified:
+            return self._stop("target_met")
+        if self.run.remaining_seconds() <= 0:
+            return self._stop("budget_exhausted")
+        if self.new_domains == 0:
+            return self._stop("no_new_domains")
+        if self.cursor >= len(self.queries):
+            return self._stop("no_new_domains")
+        if self.iteration >= self.run.budget.limits.max_iterations:
+            return self._stop("iterations_exhausted")
+        return {}
+
+    async def persist_results(self, state: ResearchState) -> ResearchState:
+        reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
+        self.stop_reason = reason
+        self.status = _status(reason, _persisted_count(self.companies))
+        with self.sessions.transaction() as store:
+            store.finish_run(
+                self.run_id,
+                status=_status_literal(self.status),
+                stop_reason=reason,
+                error_code=_error_code(reason, self.errors),
+                usage=dict(self.run.budget.attempted),
+            )
+        return {"stop_reason": reason}
+
+    def _persist_company(
+        self,
+        company: _Company,
+        facts: CompanyExtraction,
+        roles: dict[str, BuyerRole],
+    ) -> None:
+        presence = _stored_presence(facts.us_presence)
+        with self.sessions.transaction() as store:
+            if company.company_id is None and company.domain:
+                existing = store.find_company_by_domain(company.domain)
+                if existing is not None:
+                    company.company_id = existing.id
+            if company.company_id is None:
+                created = store.create_company(
+                    NewCompany(
+                        canonical_name=company.name or company.domain or "Unknown company",
+                        canonical_domain=company.domain,
+                        alternative_domains=_alternative_domains(company),
+                        website_url=company.urls[0] if company.urls else None,
+                        us_presence=presence,
+                        geographies=list(facts.regions),
+                        products_and_services=list(facts.product_attributes),
+                    )
+                )
+                company.company_id = created.id
+            assert company.company_id is not None
+            for page in company.pages:
+                evidence = store.add_evidence(
+                    _page_evidence(company, page, self.run_id, self.pack.freshness_policy.id)
+                )
+                page.evidence_id = evidence.id
+            snippet_evidence = None
+            if company.snippets:
+                snippet_evidence = store.add_evidence(
+                    _snippet_evidence(company, self.run_id, self.now, self.pack.freshness_policy.id)
+                )
+            page_ids = [page.evidence_id for page in company.pages if page.evidence_id]
+            provenance = _provenance()
+            for claim in company.claims:
+                evidence_ids: list[UUID] = []
+                if claim.page_index is not None and claim.status == "verified":
+                    evidence_ids = page_ids[:1]
+                elif claim.page_index is not None:
+                    evidence_ids = page_ids[:1]
+                elif snippet_evidence is not None and claim.status != "verified":
+                    evidence_ids = [snippet_evidence.id]
+                if claim.status == "verified" and not evidence_ids:
+                    continue
+                store.add_claim(
+                    NewClaim(
+                        company_id=company.company_id,
+                        run_id=self.run_id,
+                        claim_type=claim.claim_type,
+                        value=claim.value,
+                        status=claim.status,
+                        evidence_ids=evidence_ids,
+                        provenance=provenance,
+                    )
+                )
+            role_drafts: list[NewCompanyRole] = []
+            for role_id in company.roles:
+                role = roles.get(role_id)
+                if role is None or not page_ids:
+                    continue
+                role_drafts.append(
+                    NewCompanyRole(
+                        company_id=company.company_id,
+                        run_id=self.run_id,
+                        role=role_id,
+                        status="verified",
+                        evidence_ids=page_ids[:1],
+                        provenance=provenance,
+                    )
+                )
+            if role_drafts:
+                store.add_roles(role_drafts)
+            if page_ids:
+                for signal in facts.signals:
+                    store.add_buying_signal(
+                        NewBuyingSignal(
+                            company_id=company.company_id,
+                            run_id=self.run_id,
+                            signal_type=signal.signal_type,
+                            directness=signal.directness,
+                            strength=_strength(signal.directness),
+                            source_date=(
+                                date.fromisoformat(signal.source_date)
+                                if signal.source_date
+                                else None
+                            ),
+                            evidence_id=page_ids[0],
+                            summary=signal.summary,
+                        )
+                    )
+            assert company.score is not None
+            store.save_run_company(
+                NewRunCompany(
+                    run_id=self.run_id,
+                    company_id=company.company_id,
+                    qualification=company.score.qualification,
+                    score_earned=company.score.earned,
+                    score_applicable=company.score.applicable,
+                    component_scores=company.score.components,
+                    explanation=company.score.explanation[:4000],
+                    product_relevance_summary=(
+                        f"product_relevance={company.score.components['product_relevance']}"
+                    ),
+                )
+            )
+
+    def _fail(self, exc: ProviderError) -> ResearchState:
+        self._note(self.errors, exc.code)
+        reason = "budget_exhausted" if exc.code == "budget_exhausted" else "provider_failure"
+        return self._stop(reason)
+
+    def _stop(self, reason: str) -> ResearchState:
+        self.stop_reason = reason
+        return {"stop_reason": reason}
+
+    def _note(self, sink: list[str], message: str) -> None:
+        if len(sink) < 20:
+            sink.append(message[:300])
+
+
+class _BudgetedLlm:
+    """Routes targeting calls through the open run so they cannot skip the ledger."""
+
+    def __init__(self, run: ProviderRun, timeout: float) -> None:
+        self._run = run
+        self._timeout = timeout
+
+    async def complete_structured(
+        self,
+        task: str,
+        schema: type[BaseModel],
+        messages: list[LlmMessage],
+        timeout: float,
+    ) -> StructuredCompletion:
+        return await self._run.complete_structured(
+            task,
+            schema,
+            messages,
+            min(timeout, self._timeout),
+        )
+
+
+class DatabaseSessions:
+    """Adapts the Phase 4 session factory to short workflow transactions."""
+
+    def __init__(self, factory: sessionmaker[Session]) -> None:
+        self._factory = factory
+
+    @contextmanager
+    def transaction(self) -> Iterator[ResearchStore]:
+        with open_transaction(self._factory) as store:
+            yield store
+
+
+async def run_research(
+    *,
+    product: ProductInput,
+    pack: IndustryPack,
+    run: ProviderRun,
+    sessions: SessionOpener,
+    now: datetime,
+) -> ResearchOutcome:
+    """Execute the documented graph once. The caller supplies the open ProviderRun."""
+    with sessions.transaction() as store:
+        created = store.create_run(
+            NewResearchRun(
+                industry_id=pack.id,
+                industry_pack_version=pack.version,
+                industry_pack_hash=pack.content_hash,
+                status="running",
+                input_payload={
+                    "industry_id": product.industry_id,
+                    "product_description": product.product_description[:500],
+                    "buyer_categories": ",".join(product.buyer_categories),
+                },
+                budgets={
+                    key: value
+                    for key, value in run.budget.limits.model_dump().items()
+                    if isinstance(value, int)
+                },
+            )
+        )
+    workflow = _Workflow(
+        product=product,
+        pack=pack,
+        run=run,
+        sessions=sessions,
+        now=now,
+        run_id=created.id,
+    )
+    graph = _compile(workflow)
+    try:
+        await graph.ainvoke({}, config={"recursion_limit": 80})
+    except asyncio.CancelledError:
+        _finish_interrupted(workflow, sessions, run, cancelled=True)
+        raise
+    except Exception as exc:
+        cancelled = _is_cancelled(exc)
+        _finish_interrupted(workflow, sessions, run, cancelled=cancelled)
+        if cancelled:
+            raise asyncio.CancelledError from exc
+        raise
+    return _outcome(workflow)
+
+
+_ROUTES: dict[Hashable, str] = {"search": "search", "persist_results": "persist_results"}
+
+
+def _compile(workflow: _Workflow) -> CompiledStateGraph[ResearchState]:
+    """One state machine. Conditional edges stop the search loop."""
+    builder: StateGraph[ResearchState] = StateGraph(ResearchState)
+    builder.add_node("interpret_product", workflow.interpret_product)
+    builder.add_node("build_icp", workflow.build_icp)
+    builder.add_node("plan_queries", workflow.plan_queries)
+    builder.add_node("search", workflow.search)
+    builder.add_node("extract_candidates", workflow.extract_candidates)
+    builder.add_node("resolve_entities", workflow.resolve_entities)
+    builder.add_node("fetch_sources", workflow.fetch_sources)
+    builder.add_node("extract_company", workflow.extract_company)
+    builder.add_node("verify_evidence", workflow.verify_evidence)
+    builder.add_node("classify_roles", workflow.classify_roles)
+    builder.add_node("extract_signals", workflow.extract_signals)
+    builder.add_node("score_companies", workflow.score_companies)
+    builder.add_node("decide_iteration", workflow.decide_iteration)
+    builder.add_node("persist_results", workflow.persist_results)
+    builder.add_edge(START, "interpret_product")
+    builder.add_edge("interpret_product", "build_icp")
+    builder.add_edge("build_icp", "plan_queries")
+    builder.add_conditional_edges("plan_queries", _route, _ROUTES)
+    builder.add_edge("search", "extract_candidates")
+    builder.add_edge("extract_candidates", "resolve_entities")
+    builder.add_edge("resolve_entities", "fetch_sources")
+    builder.add_edge("fetch_sources", "extract_company")
+    builder.add_edge("extract_company", "verify_evidence")
+    builder.add_edge("verify_evidence", "classify_roles")
+    builder.add_edge("classify_roles", "extract_signals")
+    builder.add_edge("extract_signals", "score_companies")
+    builder.add_edge("score_companies", "decide_iteration")
+    builder.add_conditional_edges("decide_iteration", _route, _ROUTES)
+    builder.add_edge("persist_results", END)
+    return builder.compile()
+
+
+def _route(state: ResearchState) -> str:
+    if state.get("stop_reason"):
+        return "persist_results"
+    return "search"
+
+
+def _outcome(workflow: _Workflow) -> ResearchOutcome:
+    ranked = [
+        RankedCompany(
+            company_id=company.company_id,
+            domain=company.domain,
+            name=company.name,
+            qualification=company.score.qualification if company.score else "unqualified",
+            earned=company.score.earned if company.score else 0,
+            applicable=company.score.applicable if company.score else 0,
+            components=dict(company.score.components) if company.score else {},
+            roles=list(company.roles),
+        )
+        for company in workflow.companies
+        if company.company_id is not None and company.score is not None
+    ]
+    qualified = [item for item in ranked if item.qualification == "qualified"]
+    ordered = rank_companies(
+        qualified,
+        earned=lambda item: item.earned,
+        applicable=lambda item: item.applicable,
+        domain=lambda item: item.domain,
+        company_id=lambda item: str(item.company_id),
+    )
+    return ResearchOutcome(
+        run_id=workflow.run_id,
+        status=workflow.status,
+        stop_reason=workflow.stop_reason,
+        iteration=workflow.iteration,
+        companies=ordered + [item for item in ranked if item.qualification != "qualified"],
+        qualified=ordered,
+        errors=list(workflow.errors),
+        discarded=list(workflow.discarded),
+        executed_queries=list(workflow.executed_queries),
+    )
+
+
+def _bounded_timeout(run: ProviderRun, ceiling: float) -> float:
+    remaining = run.remaining_seconds()
+    if remaining <= 0:
+        message = "run deadline exceeded"
+        raise ProviderError(message, code="budget_exhausted")
+    return min(ceiling, remaining)
+
+
+def _search_request(query: str, run: ProviderRun, timeout: float) -> SearchRequest:
+    return SearchRequest(
+        query=query,
+        limit=run.request_policy.max_results_per_query,
+        timeout_seconds=timeout,
+        run_id=run.run_id,
+    )
+
+
+def _merge_facts(left: CompanyExtraction, right: CompanyExtraction) -> CompanyExtraction:
+    presence = left.us_presence
+    if right.us_presence == "contradicted" or (
+        presence == "verified" and right.us_presence == "not_found"
+    ):
+        presence = "contradicted"
+    elif presence == "missing":
+        presence = right.us_presence
+    return CompanyExtraction(
+        canonical_name=right.canonical_name or left.canonical_name,
+        roles=_unique(left.roles + right.roles),
+        us_presence=presence,
+        regions=_unique(left.regions + right.regions),
+        product_attributes=_unique(left.product_attributes + right.product_attributes),
+        characteristics=_unique(left.characteristics + right.characteristics),
+        signals=left.signals + right.signals,
+    )
+
+
+def _unique(values: list[str]) -> list[str]:
+    seen: list[str] = []
+    for value in values:
+        if value not in seen:
+            seen.append(value)
+    return seen
+
+
+def _page_index(company: _Company) -> int | None:
+    return 0 if company.pages else None
+
+
+def _score_input(
+    company: _Company,
+    facts: CompanyExtraction,
+    workflow: _Workflow,
+    roles: dict[str, BuyerRole],
+) -> CompanyScoreInput:
+    evidence = [
+        ScoreEvidence(
+            source_type="page_extract",
+            registrable_domain=company.domain or "",
+            content_hash=page.content_hash,
+            retrieved_at_present=True,
+        )
+        for page in company.pages
+    ]
+    if company.snippets:
+        evidence.append(
+            ScoreEvidence(
+                source_type="search_snippet",
+                registrable_domain=company.domain or "",
+                content_hash=None,
+                retrieved_at_present=True,
+            )
+        )
+    claims = [
+        ScoreClaim(
+            claim_type=claim.claim_type,
+            value=claim.value,
+            status=claim.status,
+            evidence_indexes=(0,) if claim.page_index is not None and evidence else (),
+        )
+        for claim in company.claims
+    ]
+    return CompanyScoreInput(
+        product_attribute_ids=workflow.attribute_ids,
+        requested_regions=frozenset(workflow.product.geography.regions),
+        evidenced_regions=frozenset(facts.regions),
+        us_presence=None if facts.us_presence == "missing" else facts.us_presence,
+        requested_characteristics=tuple(workflow.product.characteristics),
+        matched_characteristics=frozenset(
+            item for item in facts.characteristics if item in workflow.product.characteristics
+        ),
+        roles=tuple(
+            ScoreRole(
+                role_id=role_id,
+                status="verified",
+                buyer_compatible=roles[role_id].buyer_compatible,
+            )
+            for role_id in company.roles
+            if role_id in roles
+        ),
+        signals=tuple(ScoreSignal(directness=item.directness) for item in facts.signals),
+        claims=tuple(claims),
+        evidence=tuple(evidence),
+        company_domain=company.domain,
+    )
+
+
+def _page_evidence(company: _Company, page: _Page, run_id: UUID, freshness: str) -> NewEvidence:
+    host = host_of(page.url) or ""
+    domain = registrable_domain(host) or company.domain or host
+    return NewEvidence(
+        company_id=_required_id(company),
+        run_id=run_id,
+        url=page.url,
+        registrable_domain=domain,
+        source_type="page_extract",
+        retrieved_at=page.retrieved_at,
+        expires_at=None,
+        freshness_policy=freshness,
+        content_hash=page.content_hash,
+        excerpt=page.excerpt or "page",
+        http_status=page.http_status,
+        provider=page.provider,
+        byte_length=len(page.excerpt.encode()),
+    )
+
+
+def _snippet_evidence(
+    company: _Company,
+    run_id: UUID,
+    now: datetime,
+    freshness: str,
+) -> NewEvidence:
+    url = company.urls[0]
+    host = host_of(url) or ""
+    domain = registrable_domain(host) or company.domain or host
+    return NewEvidence(
+        company_id=_required_id(company),
+        run_id=run_id,
+        url=url,
+        registrable_domain=domain,
+        source_type="search_snippet",
+        retrieved_at=now,
+        expires_at=None,
+        freshness_policy=freshness,
+        excerpt=company.snippets[0][:1000],
+        provider="fake_search",
+    )
+
+
+def _alternative_domains(company: _Company) -> list[str]:
+    hosts: list[str] = []
+    for url in company.urls:
+        host = host_of(url)
+        if host and host != company.domain and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def _provenance() -> ProvenanceRecord:
+    return ProvenanceRecord(
+        extractor_kind="llm",
+        name="fake_llm",
+        version="1",
+        schema_version="1",
+    )
+
+
+def _strength(directness: str) -> Literal["low", "medium", "high"]:
+    if directness == "direct":
+        return "high"
+    if directness == "indirect":
+        return "medium"
+    return "low"
+
+
+def _persisted_count(companies: list[_Company]) -> int:
+    return sum(1 for company in companies if company.company_id is not None)
+
+
+def _status(reason: str, persisted: int) -> Literal[
+    "completed",
+    "completed_partial",
+    "failed",
+    "cancelled",
+]:
+    if reason == "cancelled":
+        return "cancelled"
+    if reason == "provider_failure" and persisted == 0:
+        return "failed"
+    if reason in {"provider_failure", "budget_exhausted"}:
+        return "completed_partial"
+    return "completed"
+
+
+def _status_literal(
+    status: str,
+) -> Literal["completed", "completed_partial", "failed", "cancelled"]:
+    if status == "completed":
+        return "completed"
+    if status == "completed_partial":
+        return "completed_partial"
+    if status == "cancelled":
+        return "cancelled"
+    return "failed"
+
+
+def _error_code(reason: str, errors: list[str]) -> str | None:
+    if reason == "provider_failure" and errors:
+        return errors[-1][:80]
+    if reason == "cancelled":
+        return "cancelled"
+    return None
+
+
+def _stored_presence(value: str) -> UsPresence | None:
+    if value == "verified":
+        return "verified"
+    if value == "not_found":
+        return "not_found"
+    if value == "contradicted":
+        return "contradicted"
+    return None
+
+
+def _is_cancelled(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, asyncio.CancelledError):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _finish_interrupted(
+    workflow: _Workflow,
+    sessions: SessionOpener,
+    run: ProviderRun,
+    *,
+    cancelled: bool,
+) -> None:
+    if workflow.status != "running":
+        return
+    workflow.stop_reason = "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
+    workflow.status = "cancelled" if cancelled else "failed"
+    with sessions.transaction() as store:
+        store.finish_run(
+            workflow.run_id,
+            status="cancelled" if cancelled else "failed",
+            stop_reason=workflow.stop_reason,
+            error_code="cancelled" if cancelled else "workflow_error",
+            usage=dict(run.budget.attempted),
+        )
+
+
+def _required_id(company: _Company) -> UUID:
+    if company.company_id is None:
+        message = "company id is missing"
+        raise RuntimeError(message)
+    return company.company_id

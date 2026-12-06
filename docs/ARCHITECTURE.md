@@ -128,7 +128,7 @@ Each arrow persists ids before the next node runs. A node may read page text fro
 
 ## 5. Workflow
 
-The workflow is one LangGraph state machine. Nodes are ordinary functions with explicit inputs. A node either calls deterministic code or one named LLM task.
+The workflow is one LangGraph state machine. Nodes are ordinary functions with explicit inputs. A node either calls deterministic code or one named LLM task. The offline implementation lives in `backend/app/workflow/` and reuses the open `ProviderRun` for every search, fetch, and LLM call.
 
 | Order | Node | Implementation |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 # Phase 4 — Persistence
 
-Status: Implemented on 2026-12-04. Awaiting review. Do not start company discovery.
-Last updated: 2026-12-04.
+Status: Merged to main on 2026-12-06 as `dc1234a294aae89a16e7417dd7e316aec7ede9d8`.
+Last updated: 2026-12-06.
 
 Roadmap: [../ROADMAP.md](../ROADMAP.md). This phase adds the database described in [../ARCHITECTURE.md](../ARCHITECTURE.md). It does not discover companies or rank them.
 

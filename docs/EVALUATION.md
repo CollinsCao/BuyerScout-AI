@@ -87,7 +87,7 @@ A true positive matches the gold signal type and evidence URL. Direct, indirect,
 
 ### Research completion latency
 
-`finished_at - started_at` in milliseconds for each run, plus the median across the dataset. The row’s `live` flag distinguishes fixture timing from live timing. Phase 5 also has a test bound of under 5 seconds for the offline end-to-end fixture. That bound is a regression test. It is not a field latency claim, and this metric does not add another pass threshold.
+`finished_at - started_at` in milliseconds for each run, plus the median across the dataset. The row’s `live` flag distinguishes fixture timing from live timing. Phase 5 also has a test bound of under 5 seconds for the offline end-to-end fixture. That bound is a regression test. It is not a field latency claim, and this metric does not add another pass threshold. The golden fixture added in Phase 5 locks hand-authored qualification results. It does not publish precision, recall, or real-world buyer accuracy.
 
 ### Cost per qualified buyer
 

@@ -18,6 +18,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Literal, cast
 
+from pydantic import BaseModel
+
 from app.core.config import Settings
 from app.core.logging import log_provider_operation
 from app.providers.budget import BudgetLedger, BudgetLimits
@@ -40,7 +42,13 @@ from app.providers.fakes import (
     FakeProcurementProvider,
     FakeSearchProvider,
 )
-from app.providers.llm import FakeLlmProvider, LlmProvider
+from app.providers.llm import (
+    FakeLlmProvider,
+    LlmMessage,
+    LlmProvider,
+    LlmProviderError,
+    StructuredCompletion,
+)
 from app.providers.policy import RequestPolicy, content_exceeds, media_type_allowed
 from app.providers.retry import Clock, SystemClock, call_with_retry, with_timeout
 from app.providers.url_policy import (
@@ -148,6 +156,44 @@ class ProviderRun:
             )
 
         return await self._run("search", "fake_search", None, invoke)
+
+    async def complete_structured(
+        self,
+        task: str,
+        schema: type[BaseModel],
+        messages: list[LlmMessage],
+        timeout: float,
+    ) -> StructuredCompletion:
+        """Run one structured LLM call through this run's budget."""
+        if timeout <= 0 or timeout > self.request_policy.llm_timeout_seconds:
+            message = "LLM timeout is outside the request policy"
+            raise ProviderError(message, code="validation_error")
+
+        async def invoke(_attempt: int) -> StructuredCompletion:
+            try:
+                return await with_timeout(
+                    self._registry.llm.complete_structured(task, schema, messages, timeout),
+                    timeout,
+                )
+            except LlmProviderError as exc:
+                raise ProviderError(str(exc), code=exc.code, retryable=exc.retryable) from exc
+
+        return await self._run("llm", "fake_llm", None, invoke)
+
+    def remaining_seconds(self) -> float:
+        """Seconds left before the run deadline. This is not a hard preemption."""
+        return self.deadline - self._registry.clock.monotonic()
+
+    def accept_url(self, url: str) -> str | None:
+        """Return the normalized URL, or None when the safety policy rejects it."""
+        try:
+            return self._registry.url_policy.validate(url).url
+        except ProviderError:
+            return None
+
+    @property
+    def request_policy(self) -> RequestPolicy:
+        return self._registry.request_policy
 
     async def fetch(self, url: str) -> FetchResponse:
         """Validate every hop, pin it, then fetch. A blocked URL is not fetched."""

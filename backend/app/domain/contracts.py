@@ -320,7 +320,7 @@ class ExclusionRule(BaseModel):
 
 
 class ScoringWeights(BaseModel):
-    """Component maximums. The ranking engine is not implemented in this phase."""
+    """Component maximums. The ranking engine reads these values from the pack."""
 
     model_config = ConfigDict(extra="forbid")
 

@@ -1,7 +1,7 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 3 is merged. Phase 4 persistence is implemented and awaiting review.
-Last updated: 2026-12-04.
+Status: Phase 4 is merged. Phase 5 offline company research is implemented and awaiting review.
+Last updated: 2026-12-06.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
