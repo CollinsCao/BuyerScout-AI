@@ -4,9 +4,9 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 4 persistence is the approved implementation scope. Do not start company discovery, live providers, or the ranking engine until the user explicitly approves that phase.
+Phase 5 offline company research is the approved implementation scope. Do not start the research HTTP API, CSV export, live providers, or the dashboard until the user explicitly approves that phase.
 
-Follow [docs/plans/phase-04-persistence.md](docs/plans/phase-04-persistence.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
+Follow [docs/plans/phase-05-offline-company-research.md](docs/plans/phase-05-offline-company-research.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
 
 ## Read before changing the project
 

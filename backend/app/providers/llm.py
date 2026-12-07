@@ -8,6 +8,8 @@ from typing import Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from app.workflow.extraction import extract_company_facts, urls_in_text
+
 
 class LlmMessage(BaseModel):
     """One message. User content is data, including the product description."""
@@ -177,6 +179,11 @@ def _offline_payload(task: str, messages: list[LlmMessage]) -> dict[str, object]
         }
     if task == "plan_queries":
         return {"queries": []}
+    document = _text(data.get("document"))
+    if task == "extract_candidates":
+        return {"urls": urls_in_text(document)}
+    if task == "extract_company":
+        return extract_company_facts(document).model_dump()
     message = f"unsupported task {task}"
     raise LlmProviderError(message, retryable=False)
 

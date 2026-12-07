@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. It uses fake providers. Buyer discovery, company research, and ranking are not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. It uses fake providers. Live discovery is not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 4 persistence on `feat/phase-04-persistence` |
+| Phase | 5 offline company research on `feat/phase-05-offline-company-research` |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -161,6 +161,26 @@ From `backend/` on 2026-12-04, Python 3.12.16 and uv 0.13.10:
 | `docker compose config --quiet` | Configuration parsed |
 
 The seven skipped tests are the PostgreSQL integration tests. They run when `BUYERSCOUT_TEST_DATABASE_URL` names loopback `buyerscout_test`. Those tests are fixture round trips, not live-provider results.
+
+## Phase 5 offline company research
+
+The research workflow discovers companies only from fixture search results, resolves them by registrable domain, and qualifies them with the home-appliances pack. The golden shortlist below is a hand-authored fixture. It is not a real-world buyer list and it is not an accuracy score.
+
+From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Resolved 68 packages and checked 65 |
+| `uv run pytest` without a test database | 185 passed, 8 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 193 passed |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 34 source files |
+| `git diff --check` | No whitespace errors |
+| `docker compose config --quiet` | Configuration parsed |
+| Docker image | `docker build -f backend/Dockerfile .` completed |
+| Golden fixture | 0.0272 seconds, under the 5-second bound |
+
+The eight skipped tests are the PostgreSQL integration tests, including the golden-fixture round trip. They run only against loopback `buyerscout_test`.
 
 ## How to work in this repository
 

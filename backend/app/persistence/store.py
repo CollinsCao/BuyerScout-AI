@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, select
@@ -18,9 +19,13 @@ from app.persistence.models import (
     CompanyRoleRow,
     CompanyRow,
     EvidenceRow,
+    IdealCustomerProfileRow,
+    ProductProfileRow,
     ResearchRunRow,
     RoleEvidenceRow,
     RunCompanyRow,
+    SearchQueryRow,
+    SearchResultRow,
 )
 from app.persistence.records import (
     BuyingSignalRecord,
@@ -200,6 +205,178 @@ class ResearchStore:
                 "product_relevance_summary": row.product_relevance_summary,
             }
         )
+
+    def finish_run(
+        self,
+        run_id: UUID,
+        *,
+        status: Literal[
+            "queued",
+            "running",
+            "completed",
+            "completed_partial",
+            "failed",
+            "cancelled",
+        ],
+        stop_reason: str,
+        error_code: str | None = None,
+        usage: dict[str, int] | None = None,
+    ) -> ResearchRunRecord:
+        """Record a terminal status. A finished run is not rewritten."""
+        row = self._session.get(ResearchRunRow, run_id)
+        if row is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        if row.status in {"completed", "completed_partial", "failed", "cancelled"}:
+            return _run_record(row)
+        row.status = status
+        row.stop_reason = stop_reason
+        row.error_code = error_code
+        if usage is not None:
+            row.usage = usage
+        row.started_at = row.started_at or row.created_at
+        row.finished_at = self._now()
+        self._session.flush()
+        return _run_record(row)
+
+    def save_product_profile(
+        self,
+        *,
+        run_id: UUID,
+        attributes: list[str],
+        use_cases: list[str],
+        target_industries: list[str],
+        commercial_requirements: list[str],
+        provenance: dict[str, str | None],
+    ) -> None:
+        """Store the product profile for a run."""
+        if self._session.get(ResearchRunRow, run_id) is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        self._session.add(
+            ProductProfileRow(
+                id=uuid4(),
+                run_id=run_id,
+                schema_version="1",
+                attributes=attributes,
+                use_cases=use_cases,
+                target_industries=target_industries,
+                commercial_requirements=commercial_requirements,
+                provenance=provenance,
+            )
+        )
+        self._session.flush()
+
+    def save_icp(
+        self,
+        *,
+        run_id: UUID,
+        buyer_categories: list[str],
+        geography: dict[str, str],
+        industries: list[str],
+        characteristics: list[str],
+        keywords: list[str],
+        exclusion_criteria: list[str],
+        provenance: dict[str, str | None],
+    ) -> None:
+        """Store the ideal customer profile for a run."""
+        if self._session.get(ResearchRunRow, run_id) is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        self._session.add(
+            IdealCustomerProfileRow(
+                id=uuid4(),
+                run_id=run_id,
+                buyer_categories=buyer_categories,
+                geography=geography,
+                industries=industries,
+                characteristics=characteristics,
+                keywords=keywords,
+                exclusion_criteria=exclusion_criteria,
+                provenance=provenance,
+            )
+        )
+        self._session.flush()
+
+    def add_search_query(self, *, run_id: UUID, iteration: int, query_text: str) -> UUID:
+        """Store one issued query and return its id."""
+        if self._session.get(ResearchRunRow, run_id) is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        row = SearchQueryRow(
+            id=uuid4(),
+            run_id=run_id,
+            iteration=iteration,
+            query_text=query_text,
+        )
+        self._session.add(row)
+        self._session.flush()
+        return row.id
+
+    def add_search_result(
+        self,
+        *,
+        query_id: UUID,
+        title: str,
+        url: str,
+        snippet: str,
+        rank: int | None,
+        provider: str,
+        retrieved_at: datetime,
+    ) -> None:
+        """Store one provider result. The snippet is not verifying evidence."""
+        self._session.add(
+            SearchResultRow(
+                id=uuid4(),
+                query_id=query_id,
+                title=title,
+                url=url,
+                snippet=snippet,
+                rank=rank,
+                provider=provider,
+                retrieved_at=retrieved_at,
+            )
+        )
+        self._session.flush()
+
+    def find_company_by_domain(self, domain: str) -> CompanyRecord | None:
+        """Return the company that already owns a canonical domain."""
+        row = self._session.scalar(select(CompanyRow).where(CompanyRow.canonical_domain == domain))
+        if row is None:
+            return None
+        return _company_record(row)
+
+    def list_run_companies(self, run_id: UUID) -> list[RunCompanyRecord]:
+        """Return every scored company for a run."""
+        rows = self._session.scalars(
+            select(RunCompanyRow)
+            .where(RunCompanyRow.run_id == run_id)
+            .order_by(RunCompanyRow.company_id)
+        )
+        return [
+            RunCompanyRecord.model_validate(
+                {
+                    "run_id": row.run_id,
+                    "company_id": row.company_id,
+                    "qualification": row.qualification,
+                    "score_earned": row.score_earned,
+                    "score_applicable": row.score_applicable,
+                    "component_scores": dict(row.component_scores),
+                    "explanation": row.explanation,
+                    "product_relevance_summary": row.product_relevance_summary,
+                }
+            )
+            for row in rows
+        ]
+
+    def list_search_queries(self, run_id: UUID) -> list[tuple[UUID, int, str]]:
+        """Return issued queries in insertion order."""
+        rows = self._session.scalars(
+            select(SearchQueryRow)
+            .where(SearchQueryRow.run_id == run_id)
+            .order_by(SearchQueryRow.iteration, SearchQueryRow.id)
+        )
+        return [(row.id, row.iteration, row.query_text) for row in rows]
 
     def _require_pair(self, run_id: UUID, company_id: UUID) -> None:
         if self._session.get(ResearchRunRow, run_id) is None:
