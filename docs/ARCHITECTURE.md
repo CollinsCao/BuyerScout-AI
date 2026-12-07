@@ -533,7 +533,7 @@ Error body:
 
 Error codes: `validation_error`, `industry_not_found`, `live_providers_disabled`, `budget_exhausted`, `provider_timeout`, `provider_rate_limited`, `provider_auth`, `provider_upstream`, `fetch_blocked`, `llm_schema_invalid`, `run_not_found`, `conflict`.
 
-CSV columns: `company_name`, `primary_domain`, `qualification`, `score`, `roles`, `us_presence`, `geography`, `product_relevance`, `buyer_role_score`, `geographic_score`, `commercial_fit_score`, `signal_score`, `evidence_score`, `top_signal`, `evidence_urls`, `run_id`. Leave `commercial_fit_score` empty when that component does not apply.
+CSV columns: `company_name`, `primary_domain`, `qualification`, `score`, `roles`, `us_presence`, `geography`, `product_relevance`, `buyer_role_score`, `geographic_score`, `commercial_fit_score`, `signal_score`, `evidence_score`, `top_signal`, `evidence_urls`, `run_id`, `provider_mode`. Leave `commercial_fit_score` empty when that component does not apply. `provider_mode` is `fake` while live providers are disabled. Text cells that begin with `=`, `+`, `-`, `@`, a tab, or a carriage return are prefixed with a single quote so a spreadsheet does not treat them as formulas. Numeric score cells are not prefixed.
 
 ## 14. Error handling
 
@@ -547,7 +547,7 @@ CSV columns: `company_name`, `primary_domain`, `qualification`, `score`, `roles`
 | SSRF or denylist rejection | Record `fetch_blocked` and continue with other URLs. |
 | LLM schema invalid twice | Discard the item, or fail the run for product and ICP steps. |
 | Budget hit | Stop with the status table in section 5. Keep companies already written. |
-| Process crash | The run remains `running` until a later recovery task marks stale runs `failed`. Automatic resume is not an MVP feature. |
+| Process crash | On the next startup this process marks leftover `queued` and `running` runs `failed` with `process_interrupted`. It does not resume them. Automatic resume is not an MVP feature. |
 
 Partial provider data is retained. The client can tell a partial run from a completed run by `status` and `stop_reason`.
 

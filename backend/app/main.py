@@ -10,14 +10,19 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.health import router
+from app.api.jobs import ResearchJobs
+from app.api.research import APIError
+from app.api.research import router as research_router
 from app.api.targeting import error_body
 from app.api.targeting import router as targeting_router
 from app.core.config import Settings, load_settings
 from app.core.logging import configure_logging
 from app.domain.errors import TargetingError
 from app.industry.loader import default_industry_pack_dir, load_industry_packs
+from app.persistence.store import build_engine, build_session_factory, transaction
 from app.providers.errors import ProviderError
 from app.providers.registry import build_providers
 
@@ -30,8 +35,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if not isinstance(app.state.settings, Settings):
         message = "Application settings are not configured"
         raise RuntimeError(message)
+    factory = app.state.session_factory
+    if factory is not None:
+        try:
+            with transaction(factory) as store:
+                store.fail_abandoned_runs()
+        except SQLAlchemyError:
+            logger.error("abandoned run recovery unavailable")
     logger.info("application started")
     yield
+    jobs = app.state.jobs
+    if isinstance(jobs, ResearchJobs):
+        await jobs.shutdown()
+    engine = app.state.engine
+    if engine is not None:
+        engine.dispose()
     logger.info("application stopped")
 
 
@@ -57,11 +75,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise RuntimeError(exc.message) from exc
     application.state.providers = providers
     application.state.llm = providers.llm
+    if resolved.database_url is None:
+        application.state.engine = None
+        application.state.session_factory = None
+    else:
+        engine = build_engine(resolved.database_url.get_secret_value())
+        application.state.engine = engine
+        application.state.session_factory = build_session_factory(engine)
+    application.state.jobs = ResearchJobs(resolved.max_concurrent_runs)
     application.include_router(router)
     application.include_router(targeting_router)
+    application.include_router(research_router)
     application.add_exception_handler(TargetingError, _targeting_error)
+    application.add_exception_handler(APIError, _api_error)
     application.add_exception_handler(RequestValidationError, _validation_error)
     return application
+
+
+async def _api_error(_request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, APIError):
+        message = "request failed"
+        raise RuntimeError(message)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_body(
+            exc.code,
+            exc.message,
+            retryable=exc.retryable,
+            run_id=None if exc.run_id is None else str(exc.run_id),
+        ),
+    )
 
 
 async def _targeting_error(_request: Request, exc: Exception) -> JSONResponse:

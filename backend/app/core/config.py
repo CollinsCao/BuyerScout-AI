@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     bind_port: int = Field(default=8000, ge=1, le=65535)
     live_mode: bool = False
     industry_pack_dir: str | None = None
+    max_concurrent_runs: int = Field(default=2, ge=1, le=4)
 
     @property
     def service_name(self) -> str:

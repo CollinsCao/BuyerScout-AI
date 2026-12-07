@@ -14,13 +14,19 @@ logger = logging.getLogger("buyerscout.targeting")
 router = APIRouter()
 
 
-def error_body(code: str, message: str, *, retryable: bool) -> dict[str, object]:
+def error_body(
+    code: str,
+    message: str,
+    *,
+    retryable: bool,
+    run_id: str | None = None,
+) -> dict[str, object]:
     """Return the documented API error document."""
     return {
         "error": {
             "code": code,
             "message": message,
-            "run_id": None,
+            "run_id": run_id,
             "retryable": retryable,
         }
     }

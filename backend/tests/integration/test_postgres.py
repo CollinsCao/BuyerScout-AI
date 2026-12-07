@@ -94,7 +94,14 @@ def test_migration_downgrades_and_upgrades_on_a_clean_database(database_url: str
                 columns = {
                     column["name"] for column in inspect(connection).get_columns("research_runs")
                 }
-            assert {"industry_pack_version", "industry_pack_hash", "status"} <= columns
+            assert {
+                "industry_pack_version",
+                "industry_pack_hash",
+                "status",
+                "idempotency_key",
+                "request_hash",
+                "progress_stage",
+            } <= columns
         finally:
             engine.dispose()
         _alembic(target, "downgrade")

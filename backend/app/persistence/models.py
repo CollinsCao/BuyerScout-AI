@@ -52,7 +52,10 @@ class ResearchRunRow(Base):
     """One research run, including the pack version and hash it used."""
 
     __tablename__ = "research_runs"
-    __table_args__ = (CheckConstraint(_RUN_STATUS, name="ck_research_runs_status"),)
+    __table_args__ = (
+        CheckConstraint(_RUN_STATUS, name="ck_research_runs_status"),
+        UniqueConstraint("idempotency_key", name="uq_research_runs_idempotency_key"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     industry_id: Mapped[str] = mapped_column(String(80))
@@ -64,6 +67,9 @@ class ResearchRunRow(Base):
     error_code: Mapped[str | None] = mapped_column(String(80))
     budgets: Mapped[dict[str, int]] = mapped_column(JSONB)
     usage: Mapped[dict[str, int]] = mapped_column(JSONB)
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    request_hash: Mapped[str | None] = mapped_column(String(64))
+    progress_stage: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

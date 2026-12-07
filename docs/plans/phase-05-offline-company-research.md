@@ -1,6 +1,6 @@
 # Phase 5: Offline Company Research
 
-Status: review fixes applied on 2026-12-06. Awaiting merge.
+Status: merged on 2026-12-06 as `8501c1c`.
 
 ## Goal
 

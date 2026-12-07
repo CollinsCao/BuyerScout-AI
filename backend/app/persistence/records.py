@@ -79,6 +79,9 @@ class NewResearchRun(BaseModel):
     error_code: str | None = Field(default=None, max_length=80)
     budgets: dict[str, int] = Field(default_factory=dict)
     usage: dict[str, int] = Field(default_factory=dict)
+    idempotency_key: str | None = Field(default=None, max_length=200)
+    request_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    progress_stage: str | None = Field(default=None, max_length=40)
 
     @field_validator("budgets", "usage")
     @classmethod

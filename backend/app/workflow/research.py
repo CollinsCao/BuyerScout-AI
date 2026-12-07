@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
-from collections.abc import Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -167,6 +167,7 @@ class _Workflow:
     attribute_ids: frozenset[str] = frozenset()
     stop_reason: str = ""
     status: str = "running"
+    on_progress: Callable[[str, dict[str, int]], None] | None = None
     icp: IdealCustomerProfile | None = None
     plan: SearchPlan | None = None
     batch: list[SearchResult] = field(default_factory=list)
@@ -175,6 +176,7 @@ class _Workflow:
     async def interpret_product(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
             return {}
+        self._report("planning")
         try:
             timeout = _bounded_timeout(self.run, self.run.request_policy.llm_timeout_seconds)
             targeting = await generate_targeting(
@@ -239,6 +241,7 @@ class _Workflow:
         if self.cursor >= len(self.queries):
             self.stop_reason = "no_new_domains"
             return {"stop_reason": "no_new_domains"}
+        self._report("searching")
         if self.run.remaining_seconds() <= 0:
             return self._stop("budget_exhausted")
         query = self.queries[self.cursor]
@@ -330,6 +333,7 @@ class _Workflow:
     async def fetch_sources(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
             return {}
+        self._report("researching")
         page_limit = self.run.budget.limits.max_pages_per_company
         for company in self.companies:
             if company.score is not None:
@@ -457,6 +461,7 @@ class _Workflow:
     async def score_companies(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
             return {}
+        self._report("scoring")
         roles = {role.id: role for role in self.pack.roles}
         for company in self.companies:
             if company.score is not None:
@@ -486,13 +491,14 @@ class _Workflow:
         reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
         self.stop_reason = reason
         self.status = _status(reason, _persisted_count(self.companies), len(self.errors))
+        self._report("persisting")
         with self.sessions.transaction() as store:
             store.finish_run(
                 self.run_id,
                 status=_status_literal(self.status),
                 stop_reason=reason,
                 error_code=_error_code(reason, self.errors),
-                usage=dict(self.run.budget.attempted),
+                usage=self._usage_snapshot(),
             )
         return {"stop_reason": reason}
 
@@ -619,6 +625,19 @@ class _Workflow:
         if len(sink) < 20:
             sink.append(message[:300])
 
+    def _usage_snapshot(self) -> dict[str, int]:
+        usage = {key: int(value) for key, value in self.run.budget.attempted.items()}
+        usage["queries_executed"] = len(self.executed_queries)
+        usage["companies_discovered"] = len(self.companies)
+        usage["companies_researched"] = _persisted_count(self.companies)
+        usage["qualified_companies"] = self.qualified_count
+        return usage
+
+    def _report(self, stage: str) -> None:
+        if self.on_progress is None:
+            return
+        self.on_progress(stage, self._usage_snapshot())
+
 
 class _BudgetedLlm:
     """Routes targeting calls through the open run so they cannot skip the ledger."""
@@ -661,34 +680,55 @@ async def run_research(
     run: ProviderRun,
     sessions: SessionOpener,
     now: datetime,
+    existing_run_id: UUID | None = None,
+    on_progress: Callable[[str, dict[str, int]], None] | None = None,
 ) -> ResearchOutcome:
     """Execute the documented graph once. The caller supplies the open ProviderRun."""
-    with sessions.transaction() as store:
-        created = store.create_run(
-            NewResearchRun(
-                industry_id=pack.id,
-                industry_pack_version=pack.version,
-                industry_pack_hash=pack.content_hash,
-                status="running",
-                input_payload={
-                    "industry_id": product.industry_id,
-                    "product_description": product.product_description[:500],
-                    "buyer_categories": ",".join(product.buyer_categories),
-                },
-                budgets={
-                    key: value
-                    for key, value in run.budget.limits.model_dump().items()
-                    if isinstance(value, int)
-                },
+    if existing_run_id is None:
+        with sessions.transaction() as store:
+            created = store.create_run(
+                NewResearchRun(
+                    industry_id=pack.id,
+                    industry_pack_version=pack.version,
+                    industry_pack_hash=pack.content_hash,
+                    status="running",
+                    input_payload={
+                        "industry_id": product.industry_id,
+                        "product_description": product.product_description[:500],
+                        "buyer_categories": ",".join(product.buyer_categories),
+                    },
+                    budgets={
+                        key: value
+                        for key, value in run.budget.limits.model_dump().items()
+                        if isinstance(value, int)
+                    },
+                )
             )
-        )
+        run_id = created.id
+    else:
+        with sessions.transaction() as store:
+            marked = store.mark_running(existing_run_id)
+        if marked.status != "running":
+            return ResearchOutcome(
+                run_id=existing_run_id,
+                status=marked.status,
+                stop_reason=marked.stop_reason or "",
+                iteration=0,
+                companies=[],
+                qualified=[],
+                errors=[],
+                discarded=[],
+                executed_queries=[],
+            )
+        run_id = existing_run_id
     workflow = _Workflow(
         product=product,
         pack=pack,
         run=run,
         sessions=sessions,
         now=now,
-        run_id=created.id,
+        run_id=run_id,
+        on_progress=on_progress,
     )
     graph = _compile(workflow)
     try:

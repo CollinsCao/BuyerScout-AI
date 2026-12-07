@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.persistence.errors import PersistenceError
@@ -45,6 +45,8 @@ from app.persistence.records import (
     RunCompanyRecord,
     assert_verified_evidence,
 )
+
+_TERMINAL = {"completed", "completed_partial", "failed", "cancelled"}
 
 
 class ResearchStore:
@@ -223,17 +225,18 @@ class ResearchStore:
         usage: dict[str, int] | None = None,
     ) -> ResearchRunRecord:
         """Record a terminal status. A finished run is not rewritten."""
-        row = self._session.get(ResearchRunRow, run_id)
+        row = self._session.get(ResearchRunRow, run_id, with_for_update=True)
         if row is None:
             message = "research run does not exist"
             raise PersistenceError(message)
-        if row.status in {"completed", "completed_partial", "failed", "cancelled"}:
+        if row.status in _TERMINAL:
             return _run_record(row)
         row.status = status
         row.stop_reason = stop_reason
         row.error_code = error_code
         if usage is not None:
             row.usage = usage
+        row.progress_stage = status
         row.started_at = row.started_at or row.created_at
         row.finished_at = self._now()
         self._session.flush()
@@ -378,6 +381,104 @@ class ResearchStore:
         )
         return [(row.id, row.iteration, row.query_text) for row in rows]
 
+    def find_by_idempotency_key(self, key: str) -> ResearchRunRecord | None:
+        """Return the run stored for one idempotency key."""
+        row = self._session.scalar(
+            select(ResearchRunRow).where(ResearchRunRow.idempotency_key == key)
+        )
+        if row is None:
+            return None
+        return _run_record(row)
+
+    def list_runs(self, *, limit: int, offset: int) -> list[ResearchRunRecord]:
+        """Return recent runs, newest first."""
+        rows = self._session.scalars(
+            select(ResearchRunRow)
+            .order_by(ResearchRunRow.created_at.desc(), ResearchRunRow.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return [_run_record(row) for row in rows]
+
+    def mark_running(self, run_id: UUID) -> ResearchRunRecord:
+        """Move a queued run to running. A terminal run is left unchanged."""
+        row = self._locked_run(run_id)
+        if row.status == "queued":
+            row.status = "running"
+            row.started_at = self._now()
+            row.progress_stage = "planning"
+            self._session.flush()
+        return _run_record(row)
+
+    def update_progress(self, run_id: UUID, stage: str, usage: dict[str, int]) -> None:
+        """Record the latest stage. A terminal run is not reopened."""
+        row = self._session.get(ResearchRunRow, run_id)
+        if row is None or row.status in _TERMINAL:
+            return
+        row.progress_stage = stage[:40]
+        row.usage = usage
+        self._session.flush()
+
+    def request_cancel(self, run_id: UUID) -> tuple[ResearchRunRecord, bool]:
+        """Cancel a nonterminal run. The bool is false when the status was already terminal."""
+        row = self._locked_run(run_id)
+        if row.status in _TERMINAL:
+            return _run_record(row), False
+        row.status = "cancelled"
+        row.stop_reason = "cancelled"
+        row.error_code = "cancelled"
+        row.progress_stage = "cancelled"
+        row.finished_at = self._now()
+        self._session.flush()
+        return _run_record(row), True
+
+    def fail_abandoned_runs(self) -> int:
+        """Mark queued and running rows failed. This does not start them again."""
+        rows = self._session.scalars(
+            select(ResearchRunRow)
+            .where(ResearchRunRow.status.in_(("queued", "running")))
+            .with_for_update()
+        ).all()
+        moment = self._now()
+        for row in rows:
+            row.status = "failed"
+            row.stop_reason = "process_interrupted"
+            row.error_code = "process_interrupted"
+            row.progress_stage = "failed"
+            row.finished_at = moment
+        if rows:
+            self._session.flush()
+        return len(rows)
+
+    def progress_counts(self, run_id: UUID) -> dict[str, int]:
+        """Return persisted query and company counts for one run."""
+        queries = self._session.scalar(
+            select(func.count()).select_from(SearchQueryRow).where(SearchQueryRow.run_id == run_id)
+        )
+        researched = self._session.scalar(
+            select(func.count()).select_from(RunCompanyRow).where(RunCompanyRow.run_id == run_id)
+        )
+        qualified = self._session.scalar(
+            select(func.count())
+            .select_from(RunCompanyRow)
+            .where(
+                RunCompanyRow.run_id == run_id,
+                RunCompanyRow.qualification == "qualified",
+            )
+        )
+        return {
+            "queries_executed": int(queries or 0),
+            "companies_researched": int(researched or 0),
+            "qualified_companies": int(qualified or 0),
+        }
+
+    def _locked_run(self, run_id: UUID) -> ResearchRunRow:
+        row = self._session.get(ResearchRunRow, run_id, with_for_update=True)
+        if row is None:
+            message = "research run does not exist"
+            raise PersistenceError(message)
+        return row
+
     def _require_pair(self, run_id: UUID, company_id: UUID) -> None:
         if self._session.get(ResearchRunRow, run_id) is None:
             message = "research run does not exist"
@@ -469,6 +570,9 @@ def _run_record(row: ResearchRunRow) -> ResearchRunRecord:
             "error_code": row.error_code,
             "budgets": dict(row.budgets),
             "usage": dict(row.usage),
+            "idempotency_key": row.idempotency_key,
+            "request_hash": row.request_hash,
+            "progress_stage": row.progress_stage,
             "created_at": row.created_at,
             "started_at": row.started_at,
             "finished_at": row.finished_at,
