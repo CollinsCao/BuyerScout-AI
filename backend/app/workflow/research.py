@@ -490,17 +490,18 @@ class _Workflow:
     async def persist_results(self, state: ResearchState) -> ResearchState:
         reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
         self.stop_reason = reason
-        self.status = _status(reason, _persisted_count(self.companies), len(self.errors))
+        status = _status(reason, _persisted_count(self.companies), len(self.errors))
         self._report("persisting")
         with self.sessions.transaction() as store:
-            store.finish_run(
+            stored = store.finish_run(
                 self.run_id,
-                status=_status_literal(self.status),
+                status=_status_literal(status),
                 stop_reason=reason,
                 error_code=_error_code(reason, self.errors),
                 usage=self._usage_snapshot(),
             )
-        return {"stop_reason": reason}
+        self.status = stored.status
+        return {"stop_reason": stored.stop_reason or reason}
 
     def _persist_company(
         self,
@@ -1065,11 +1066,23 @@ def _finish_interrupted(
     *,
     cancelled: bool,
 ) -> None:
-    if workflow.status != "running":
-        return
-    workflow.stop_reason = "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
-    workflow.status = "cancelled" if cancelled else "failed"
+    """Settle a run that is still nonterminal in the database."""
     with sessions.transaction() as store:
+        current = store.get_run(workflow.run_id)
+        if current is None or current.status in {
+            "completed",
+            "completed_partial",
+            "failed",
+            "cancelled",
+        }:
+            if current is not None:
+                workflow.status = current.status
+                workflow.stop_reason = current.stop_reason or workflow.stop_reason
+            return
+        workflow.stop_reason = (
+            "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
+        )
+        workflow.status = "cancelled" if cancelled else "failed"
         store.finish_run(
             workflow.run_id,
             status="cancelled" if cancelled else "failed",

@@ -15,6 +15,8 @@ Expose the offline research workflow over HTTP and export its persisted results 
 - `GET /api/v1/research-runs/{run_id}/export.csv` returns UTF-8 CSV for `completed` and `completed_partial` runs. Any other status returns 409.
 - `GET /api/v1/industries` lists the loaded packs. An unknown id returns 404 `industry_not_found`.
 - One in-process task manager owns the runs started by this process. It keeps strong references, allows one active task per run, and limits concurrent runs. The default limit is 2 and the setting cannot exceed 4.
+- An idempotency replay is resolved before that concurrency limit. The same key and body return the original run even when the process is at the limit. A different body returns 409. If two inserts collide on the key, the same body returns the original row and does not start a second task or mark that run failed.
+- Company rows are committed before the run is marked complete. If the final status write fails, the run is settled as `failed` rather than left `running`. A cancellation that already holds the row is not overwritten by completion.
 - Alembic revision `0002_research_api` adds idempotency and progress columns. `0001_initial` was not edited. A fresh database already receives those columns from model metadata, so the new revision adds them only when they are missing.
 
 ## Task manager
@@ -61,15 +63,15 @@ Observed on 2026-12-06 from `backend/`, Python 3.12.16 and uv 0.13.10. These are
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 68 packages and checked 65 |
-| `uv run pytest` without a test database | 193 passed, 18 skipped in 1.26s |
-| `uv run pytest` with loopback `buyerscout_test` | 211 passed in 2.76s |
+| `uv run pytest` without a test database | 194 passed, 22 skipped in 1.33s |
+| `uv run pytest` with loopback `buyerscout_test` | 216 passed in 3.72s |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 37 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
-| Golden fixture | `OFFLINE_E2E_SECONDS 0.0279` |
+| Golden fixture | `OFFLINE_E2E_SECONDS 0.0163` |
 | Docker image | `buyerscout-phase6:local` built from `docker build -f backend/Dockerfile .` |
 | Alembic | `alembic upgrade head` on the smoke database left `0002_research_api (head)` |
-| Container smoke | `GET /health` 200, `GET /ready` 200 with the database, product intelligence `analysis_source` `fake_provider`, `POST /api/v1/research-runs` 202, polled run `completed` / `no_new_domains` with an empty company page, CSV `content-type: text/csv; charset=utf-8` and an attachment filename, cancel 202 `cancelled`, repeated cancel 409 `conflict`, unknown run 404 `run_not_found` |
+| Container smoke | `GET /health` 200, `GET /ready` 200 with the database, product intelligence `analysis_source` `fake_provider`, `POST /api/v1/research-runs` 202, polled run `completed` / `no_new_domains` with an empty company page, CSV `content-type: text/csv; charset=utf-8` and an attachment filename, immediate cancel 202 `cancelled`, cancel of a finished run and a repeated cancel 409 `conflict`, unknown run 404 `run_not_found` |
 
-The smoke API was published on `127.0.0.1:8000`. Its Postgres was published on `127.0.0.1:54333`. Both containers and their network were removed after the check. The default empty fixture search completes in well under a second, so the cancel request arrived after one fake LLM attempt had already started. The run still finished `cancelled`, and that started attempt was not refunded.
+The smoke API was published on `127.0.0.1:8000`. Its Postgres was published on `127.0.0.1:54335`. The repository tests used a separate Postgres on `127.0.0.1:54334`. Those containers and the smoke network were removed after the check. An immediate cancel of a second empty fixture run returned 202, and that run finished `cancelled`. Cancelling the already completed run returned 409. Started provider attempts are not refunded; that settlement is covered by the provider tests, not by this smoke call.

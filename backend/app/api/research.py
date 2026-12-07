@@ -320,6 +320,10 @@ async def create_research_run(
     key = _idempotency_key(idempotency_key)
     digest = _request_hash(body)
     factory = _factory(request)
+    if key is not None:
+        existing = _find_existing(factory, key, digest)
+        if existing is not None:
+            return CreatedRun(id=existing.id, status=existing.status)
     jobs: ResearchJobs = request.app.state.jobs
     if jobs.active_count >= jobs.max_active:
         raise APIError(
@@ -328,11 +332,9 @@ async def create_research_run(
             "the research run limit for this process has been reached",
             retryable=True,
         )
-    if key is not None:
-        existing = _find_existing(factory, key, digest)
-        if existing is not None:
-            return CreatedRun(id=existing.id, status=existing.status)
-    created = _insert_run(factory, pack, body, product, limits, key, digest)
+    created, inserted = _insert_run(factory, pack, body, product, limits, key, digest)
+    if not inserted:
+        return CreatedRun(id=created.id, status=created.status)
     started = await jobs.submit(
         created.id,
         lambda: _execute(request, created.id, product, pack, limits),
@@ -593,7 +595,8 @@ def _insert_run(
     limits: BudgetLimits,
     key: str | None,
     digest: str,
-) -> ResearchRunRecord:
+) -> tuple[ResearchRunRecord, bool]:
+    """Insert a run. A matching idempotency collision returns the original row."""
     draft = NewResearchRun(
         industry_id=pack.id,
         industry_pack_version=pack.version,
@@ -616,13 +619,18 @@ def _insert_run(
     )
     try:
         with transaction(factory) as store:
-            return store.create_run(draft)
+            return store.create_run(draft), True
     except IntegrityError as exc:
-        raise APIError(
-            409,
-            "conflict",
-            "idempotency key was reused with a different request",
-        ) from exc
+        if key is None:
+            raise APIError(409, "conflict", "research run could not be created") from exc
+        collided = _find_existing(factory, key, digest)
+        if collided is None:
+            raise APIError(
+                409,
+                "conflict",
+                "idempotency key was reused with a different request",
+            ) from exc
+        return collided, False
     except SQLAlchemyError as exc:
         raise _database_error() from exc
 

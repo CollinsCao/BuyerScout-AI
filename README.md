@@ -195,18 +195,18 @@ From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 68 packages and checked 65 |
-| `uv run pytest` without a test database | 193 passed, 18 skipped |
-| `uv run pytest` with the isolated `buyerscout_test` database | 211 passed |
+| `uv run pytest` without a test database | 194 passed, 22 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 216 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 37 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
 | Docker image | `docker build -f backend/Dockerfile -t buyerscout-phase6:local .` completed |
 | Alembic on the smoke database | `0002_research_api` at head |
-| Container smoke | Health 200, ready 200, product intelligence `fake_provider`, create 202, empty fixture run `completed` / `no_new_domains`, CSV `text/csv` attachment, cancel 202 then repeated cancel 409 |
-| Golden fixture | 0.0279 seconds, under the 5-second bound |
+| Container smoke | Health 200, ready 200, product intelligence `fake_provider`, create 202, empty fixture run `completed` / `no_new_domains`, CSV `text/csv` attachment, immediate cancel 202, finished and repeated cancel 409 |
+| Golden fixture | 0.0163 seconds, under the 5-second bound |
 
-The 18 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. The container smoke used a separate Postgres on `127.0.0.1:54333` and published the API on `127.0.0.1:8000`. Those containers were removed after the check. Fixture companies are not real buyers, and the golden timing is not field latency.
+The 22 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. The container smoke used a separate Postgres on `127.0.0.1:54335` and published the API on `127.0.0.1:8000`. Those containers were removed after the check. Fixture companies are not real buyers, and the golden timing is not field latency.
 
 ## How to work in this repository
 

@@ -14,6 +14,14 @@ from sqlalchemy.orm import sessionmaker
 from tests.network_guard import block_network as _block_network
 from tests.test_research_workflow import PAGES, ScriptedFetch, ScriptedSearch, _batches
 
+from app.api.research import (
+    APIError,
+    CreateResearchRun,
+    _insert_run,
+    _limits,
+    _product,
+    _request_hash,
+)
 from app.core.config import Settings
 from app.industry.loader import default_industry_pack_dir, load_industry_pack
 from app.main import create_app
@@ -128,6 +136,16 @@ async def test_fixture_run_returns_ranked_results_and_matching_csv(
     assert first["canonical_domain"] == "importer.example"
     assert first["qualification"] == "qualified"
     assert companies.json()["companies"][1]["canonical_domain"] == "multi.example"
+    first_page = await api_client.get(
+        f"/api/v1/research-runs/{run_id}/companies",
+        params={"limit": 1, "offset": 0},
+    )
+    second_page = await api_client.get(
+        f"/api/v1/research-runs/{run_id}/companies",
+        params={"limit": 1, "offset": 1},
+    )
+    assert first_page.json()["companies"][0]["company_id"] == first["company_id"]
+    assert second_page.json()["companies"][0]["canonical_domain"] == "multi.example"
     assert detail.status_code == 200
     assert any(item["status"] == "verified" for item in detail.json()["claims"])
     assert detail.json()["evidence"]
@@ -392,3 +410,106 @@ async def test_cancel_before_a_task_starts_leaves_no_provider_work(
     assert cancelled.status_code == 202
     assert cancelled.json()["status"] == "cancelled"
     assert again.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_idempotent_replay_is_not_blocked_by_the_run_limit(api_client: _Client) -> None:
+    gate = _GateSearch()
+    api_client.app.state.providers = build_providers(
+        Settings(),
+        search=gate,  # type: ignore[arg-type]
+        fetch=ScriptedFetch(PAGES),  # type: ignore[arg-type]
+    )
+    api_client.app.state.jobs.max_active = 1
+    first = await api_client.post(
+        "/api/v1/research-runs",
+        json=_body(),
+        headers={"Idempotency-Key": "held-run"},
+    )
+    await gate.started.wait()
+    replay = await api_client.post(
+        "/api/v1/research-runs",
+        json=_body(),
+        headers={"Idempotency-Key": "held-run"},
+    )
+    conflict = await api_client.post(
+        "/api/v1/research-runs",
+        json=_body(buyer_categories=["distributor"]),
+        headers={"Idempotency-Key": "held-run"},
+    )
+    blocked = await api_client.post("/api/v1/research-runs", json=_body())
+    gate.release.set()
+    await api_client.app.state.jobs.wait(UUID(first.json()["id"]))
+    status = await api_client.get(f"/api/v1/research-runs/{first.json()['id']}")
+
+    assert replay.status_code == 202
+    assert replay.json()["id"] == first.json()["id"]
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "conflict"
+    assert blocked.status_code == 429
+    assert status.json()["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_duplicate_insert_returns_the_original_run(api_client: _Client) -> None:
+    pack = api_client.app.state.industry_packs["home_appliances"]
+    body = CreateResearchRun.model_validate(_body())
+    product = _product(body, pack)
+    limits = _limits(None)
+    digest = _request_hash(body)
+    factory = api_client.app.state.session_factory
+    first, inserted = _insert_run(factory, pack, body, product, limits, "dup-key", digest)
+    second, again = _insert_run(factory, pack, body, product, limits, "dup-key", digest)
+
+    assert inserted is True
+    assert again is False
+    assert second.id == first.id
+    with pytest.raises(APIError, match="different request") as caught:
+        _insert_run(factory, pack, body, product, limits, "dup-key", "a" * 64)
+    assert caught.value.status_code == 409
+    stored = await api_client.get(f"/api/v1/research-runs/{first.id}")
+    assert stored.json()["status"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_budget_exhaustion_after_saved_companies_exports_partial_results(
+    api_client: _Client,
+) -> None:
+    api_client.app.state.providers = build_providers(
+        Settings(),
+        search=ScriptedSearch(_batches()),  # type: ignore[arg-type]
+        fetch=ScriptedFetch(PAGES),  # type: ignore[arg-type]
+    )
+    created = await api_client.post(
+        "/api/v1/research-runs",
+        json=_body(limits={"max_search_queries": 1, "target_qualified": 10}),
+    )
+    status = await _wait(api_client, created.json()["id"])
+    exported = await api_client.get(f"/api/v1/research-runs/{created.json()['id']}/export.csv")
+
+    assert status["status"] == "completed_partial"
+    assert status["stop_reason"] == "budget_exhausted"
+    assert int(status["progress"]["companies_researched"]) >= 1  # type: ignore[index]
+    assert exported.status_code == 200
+    assert "Harbor Appliance Imports" in exported.text
+
+
+def test_a_finished_run_cannot_return_to_running(store_factory: object) -> None:
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    with transaction(store_factory) as store:  # type: ignore[arg-type]
+        created = store.create_run(
+            NewResearchRun(
+                industry_id=pack.id,
+                industry_pack_version=pack.version,
+                industry_pack_hash=pack.content_hash,
+                status="queued",
+            )
+        )
+        finished = store.finish_run(created.id, status="completed", stop_reason="target_met")
+    with transaction(store_factory) as store:  # type: ignore[arg-type]
+        marked = store.mark_running(created.id)
+        _record, changed = store.request_cancel(created.id)
+
+    assert finished.status == "completed"
+    assert marked.status == "completed"
+    assert changed is False

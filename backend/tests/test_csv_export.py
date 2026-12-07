@@ -56,6 +56,7 @@ def test_csv_formula_prefix_does_not_change_numeric_scores() -> None:
                 primary_domain="+evil.example",
                 roles="@importer",
                 top_signal="\tcmd",
+                geography="\r=cmd",
                 score="-10",
                 product_relevance="25",
             )
@@ -67,6 +68,7 @@ def test_csv_formula_prefix_does_not_change_numeric_scores() -> None:
     assert rows[0]["primary_domain"] == "'+evil.example"
     assert rows[0]["roles"] == "'@importer"
     assert rows[0]["top_signal"] == "'\tcmd"
+    assert rows[0]["geography"] == "'\r=cmd"
     assert rows[0]["score"] == "-10"
     assert rows[0]["product_relevance"] == "25"
     assert protect_text("=sum") == "'=sum"
