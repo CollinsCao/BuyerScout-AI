@@ -171,14 +171,14 @@ From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
 | Check | Result |
 | --- | --- |
 | `uv sync --locked` | Resolved 68 packages and checked 65 |
-| `uv run pytest` without a test database | 179 passed, 8 skipped |
-| `uv run pytest` with the isolated `buyerscout_test` database | 187 passed |
+| `uv run pytest` without a test database | 185 passed, 8 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 193 passed |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 34 source files |
 | `git diff --check` | No whitespace errors |
 | `docker compose config --quiet` | Configuration parsed |
 | Docker image | `docker build -f backend/Dockerfile .` completed |
-| Golden fixture | 0.0177 seconds, under the 5-second bound |
+| Golden fixture | 0.0272 seconds, under the 5-second bound |
 
 The eight skipped tests are the PostgreSQL integration tests, including the golden-fixture round trip. They run only against loopback `buyerscout_test`.
 

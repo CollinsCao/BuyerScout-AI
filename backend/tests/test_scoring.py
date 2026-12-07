@@ -89,6 +89,30 @@ def test_missing_geography_and_commercial_fit_follow_the_rubric() -> None:
     assert matched.components["commercial_fit"] == 8
 
 
+def test_missing_us_presence_scores_zero_and_is_not_a_gate() -> None:
+    missing = score_company(
+        _facts(
+            us_presence=None,
+            product_attribute_ids=frozenset({"residential_dishwashers", "ranges"}),
+            claims=(
+                ScoreClaim("product_relevance", "residential_dishwashers", "verified", (0,)),
+                ScoreClaim("product_relevance", "ranges", "verified", (0,)),
+            ),
+        ),
+        _pack(),
+    )
+    contradicted = score_company(_facts(us_presence="contradicted"), _pack())
+    absent = score_company(_facts(us_presence="not_found"), _pack())
+
+    assert missing.components["geographic_relevance"] == 0
+    assert missing.earned == 61
+    assert missing.applicable == 85
+    assert missing.qualification == "qualified"
+    assert missing.failed_gates == ()
+    assert contradicted.components["geographic_relevance"] == 0
+    assert absent.components["geographic_relevance"] == 0
+
+
 def test_competitor_only_is_rejected_and_a_snippet_cannot_verify() -> None:
     rejected = score_company(
         _facts(roles=(ScoreRole("competitor", "verified", False),)),

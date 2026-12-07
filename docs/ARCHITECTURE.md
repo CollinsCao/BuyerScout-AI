@@ -284,7 +284,7 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 ## 9. Entity resolution
 
 1. Create each new company with a new internal id. Matching never uses that id as a guess about the real world.
-2. Compute the registrable domain with a public-suffix implementation. Compare `canonical_domain` and `alternative_domains` in lowercase.
+2. Compute the registrable domain with the vendored public-suffix snapshot in `backend/app/workflow/public_suffix_list.dat`. The file header records the publicsuffix.org version and commit. Tests and the API do not download a replacement list. ICANN and private sections are both applied, so a private suffix such as `blogspot.com` does not merge unrelated hosts. Reserved `.example` names are not ICANN suffixes in that snapshot; the default rule keeps each registrable `.example` name distinct. An IP address has no registrable domain. Compare `canonical_domain` and `alternative_domains` in lowercase.
 3. If a candidate domain matches one of those fields, attach the new evidence to that company and store any newly seen name on `alternative_names`.
 4. If the candidate has no domain, merge only when the normalized name exactly equals `canonical_name` or an `alternative_name` on a company that also has no domain. Normalization lowercases, strips punctuation, and removes the suffixes `inc`, `llc`, `corp`, `ltd`, and `co`.
 5. Otherwise keep a separate company id.
@@ -336,7 +336,9 @@ The LLM may propose a link. The link counts only when the claim is `verified`.
 | --- | --- |
 | U.S. presence is verified and matches every requested region, or no region was requested | 15 |
 | U.S. presence is verified and a requested region is not evidenced | 10 |
-| U.S. presence is `not_found` or `contradicted` | 0 |
+| U.S. presence is `not_found`, `contradicted`, or missing | 0 |
+
+Missing U.S. presence scores zero and is not stored as a confirmed negative. It is not a separate qualification gate. `DATA_SOURCES.md` also says a company needs evidenced U.S. presence. That sentence is not a gate in this rubric. Changing qualification to require U.S. presence needs an explicit product decision.
 
 ### Commercial fit
 

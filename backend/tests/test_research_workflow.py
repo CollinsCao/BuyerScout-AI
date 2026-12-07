@@ -43,7 +43,7 @@ from app.providers.contracts import (
 from app.providers.errors import ProviderError
 from app.providers.registry import build_providers
 from app.providers.retry import Clock
-from app.workflow.extraction import extract_company_facts
+from app.workflow.extraction import CompanyExtraction, extract_company_facts, facts_are_supported
 from app.workflow.research import DatabaseSessions, ResearchOutcome, run_research
 
 NOW = datetime(2026, 3, 15, tzinfo=UTC)
@@ -449,8 +449,36 @@ def test_page_markers_do_not_invent_roles() -> None:
     assert instructed.roles == []
     contradicted = extract_company_facts("us-presence: verified\nus-presence: not_found\n")
     assert contradicted.us_presence == "contradicted"
-    contradicted = extract_company_facts("us-presence: verified\nus-presence: not_found\n")
-    assert contradicted.us_presence == "contradicted"
+
+
+def test_negated_statements_do_not_become_positive_claims() -> None:
+    prose = extract_company_facts("The company is not an importer.\n")
+    denied = extract_company_facts("buyer-role: not importer\nus-presence: not verified\n")
+    supported = facts_are_supported(
+        CompanyExtraction(
+            canonical_name="Harbor",
+            roles=["importer"],
+            us_presence="verified",
+        ),
+        "Harbor is not an importer and is not verified in the United States.",
+    )
+    labeled = facts_are_supported(
+        CompanyExtraction(roles=["importer"], us_presence="verified"),
+        "buyer-role: importer\nus-presence: verified\n",
+    )
+    mixed = facts_are_supported(
+        extract_company_facts("us-presence: verified\nus-presence: not_found\n"),
+        "us-presence: verified\nus-presence: not_found\n",
+    )
+
+    assert prose.roles == []
+    assert denied.roles == []
+    assert denied.us_presence == "contradicted"
+    assert supported.roles == []
+    assert supported.us_presence == "missing"
+    assert labeled.roles == ["importer"]
+    assert labeled.us_presence == "verified"
+    assert mixed.us_presence == "contradicted"
 
 
 @pytest.mark.asyncio
@@ -467,16 +495,49 @@ async def test_stop_reasons_and_budgets() -> None:
     assert empty.stop_reason == "no_new_domains"
     assert empty.status == "completed"
     assert empty.qualified == []
-    assert len(empty_search.calls) == 1
+    assert len(empty_search.calls) == 3
     assert budget.stop_reason == "budget_exhausted"
-    assert budget.status == "completed_partial"
+    assert budget.status == "failed"
     assert budget_search.calls == []
     assert llm.stop_reason == "budget_exhausted"
+    assert llm.status == "failed"
     assert len(limited.executed_queries) == 1
     importer_fetches = [url for url in fetch.calls if "importer.example" in url]
     assert importer_fetches == ["https://www.importer.example/catalog"]
     assert exhausted.stop_reason == "iterations_exhausted"
     assert len(exhausted_search.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_empty_or_duplicate_results_do_not_skip_later_queries() -> None:
+    later, _, later_search, _ = await _run(
+        batches=[
+            [],
+            [
+                _result(
+                    "https://www.importer.example/catalog",
+                    "Harbor listing",
+                    "Catalog.",
+                    1,
+                )
+            ],
+        ],
+        limits=BudgetLimits(target_qualified=1, max_iterations=3),
+    )
+    duplicate, _, duplicate_search, _ = await _run(
+        batches=[
+            [_result("https://www.importer.example/catalog", "Harbor listing", "Catalog.", 1)],
+            [_result("https://importer.example/about", "Harbor", "About.", 1)],
+            [_result("https://distributor.example/line", "Northline", "Distributor.", 1)],
+        ],
+        limits=BudgetLimits(target_qualified=10, max_iterations=3),
+    )
+
+    assert len(later_search.calls) == 2
+    assert later.stop_reason == "target_met"
+    assert later.qualified
+    assert len(duplicate_search.calls) == 3
+    assert any(company.domain == "distributor.example" for company in duplicate.companies)
 
 
 @pytest.mark.asyncio
@@ -502,9 +563,9 @@ async def test_a_reached_deadline_stops_before_another_search() -> None:
     )
 
     assert outcome.stop_reason == "budget_exhausted"
-    assert outcome.status == "completed_partial"
+    assert outcome.status == "failed"
     assert search.calls == []
-    assert store.runs[outcome.run_id].status == "completed_partial"
+    assert store.runs[outcome.run_id].status == "failed"
 
 
 @pytest.mark.asyncio

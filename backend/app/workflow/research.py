@@ -476,8 +476,6 @@ class _Workflow:
             return self._stop("target_met")
         if self.run.remaining_seconds() <= 0:
             return self._stop("budget_exhausted")
-        if self.new_domains == 0:
-            return self._stop("no_new_domains")
         if self.cursor >= len(self.queries):
             return self._stop("no_new_domains")
         if self.iteration >= self.run.budget.limits.max_iterations:
@@ -487,7 +485,7 @@ class _Workflow:
     async def persist_results(self, state: ResearchState) -> ResearchState:
         reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
         self.stop_reason = reason
-        self.status = _status(reason, _persisted_count(self.companies))
+        self.status = _status(reason, _persisted_count(self.companies), len(self.errors))
         with self.sessions.transaction() as store:
             store.finish_run(
                 self.run_id,
@@ -966,7 +964,7 @@ def _persisted_count(companies: list[_Company]) -> int:
     return sum(1 for company in companies if company.company_id is not None)
 
 
-def _status(reason: str, persisted: int) -> Literal[
+def _status(reason: str, persisted: int, errors: int = 0) -> Literal[
     "completed",
     "completed_partial",
     "failed",
@@ -974,9 +972,9 @@ def _status(reason: str, persisted: int) -> Literal[
 ]:
     if reason == "cancelled":
         return "cancelled"
-    if reason == "provider_failure" and persisted == 0:
-        return "failed"
     if reason in {"provider_failure", "budget_exhausted"}:
+        return "completed_partial" if persisted else "failed"
+    if reason == "iterations_exhausted" and errors:
         return "completed_partial"
     return "completed"
 

@@ -9,6 +9,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 _URL = re.compile(r"https?://[^\s<>\"']+")
+_NEGATED_PREFIX = re.compile(
+    r"(?:^|[^A-Za-z0-9])(?:not|no|never|without|un|n't)\s*(?:an?\s+|the\s+)?$",
+    re.IGNORECASE,
+)
 _SIGNAL_TYPES = frozenset(
     {
         "procurement_opportunity",
@@ -100,7 +104,7 @@ def extract_company_facts(document: str) -> CompanyExtraction:
             name = line.removeprefix("company-name:").strip()[:300]
         elif line.startswith("buyer-role:"):
             role = line.removeprefix("buyer-role:").strip()
-            if role and role not in roles:
+            if role and not _is_negative_label(role) and role not in roles:
                 roles.append(role)
         elif line.startswith("us-presence:"):
             presence_values.append(line.removeprefix("us-presence:").strip())
@@ -132,16 +136,14 @@ def extract_company_facts(document: str) -> CompanyExtraction:
 
 
 def facts_are_supported(facts: CompanyExtraction, document: str) -> CompanyExtraction:
-    """Drop any model value that is not a substring of the fetched document."""
-    kept_roles = [role for role in facts.roles if role in document]
-    kept_attributes = [item for item in facts.product_attributes if item in document]
-    kept_characteristics = [item for item in facts.characteristics if item in document]
-    kept_regions = [item for item in facts.regions if item in document]
-    kept_signals = [item for item in facts.signals if item.summary in document]
-    name = facts.canonical_name if facts.canonical_name and facts.canonical_name in document else ""
-    presence: Presence = "missing"
-    if facts.us_presence != "missing" and facts.us_presence in document:
-        presence = facts.us_presence
+    """Drop any model value that is not an unnegated substring of the document."""
+    kept_roles = [role for role in facts.roles if _unnegated(role, document)]
+    kept_attributes = [item for item in facts.product_attributes if _unnegated(item, document)]
+    kept_characteristics = [item for item in facts.characteristics if _unnegated(item, document)]
+    kept_regions = [item for item in facts.regions if _unnegated(item, document)]
+    kept_signals = [item for item in facts.signals if _unnegated(item.summary, document)]
+    name = facts.canonical_name if _unnegated(facts.canonical_name, document) else ""
+    presence = _supported_presence(facts.us_presence, document)
     return CompanyExtraction(
         canonical_name=name,
         roles=kept_roles,
@@ -154,12 +156,76 @@ def facts_are_supported(facts: CompanyExtraction, document: str) -> CompanyExtra
 
 
 def _presence(values: list[str]) -> Presence:
-    if "contradicted" in values or ("verified" in values and "not_found" in values):
+    normalized: list[str] = []
+    for value in values:
+        folded = value.casefold().strip()
+        if folded in {"verified", "not_found", "contradicted"}:
+            normalized.append(folded)
+        elif _is_negative_label(folded) or folded == "unverified":
+            normalized.append("negated")
+    if "contradicted" in normalized or (
+        "verified" in normalized and ("not_found" in normalized or "negated" in normalized)
+    ):
         return "contradicted"
-    if "not_found" in values:
+    if "negated" in normalized:
+        return "contradicted"
+    if "not_found" in normalized:
         return "not_found"
-    if "verified" in values:
+    if "verified" in normalized:
         return "verified"
+    return "missing"
+
+
+def _is_negative_label(value: str) -> bool:
+    folded = value.casefold().strip()
+    return folded.startswith(("not ", "no ", "never ", "without ", "unverified"))
+
+
+def _unnegated(value: str, document: str) -> bool:
+    if not value:
+        return False
+    start = 0
+    while True:
+        index = document.find(value, start)
+        if index < 0:
+            return False
+        prefix = document[max(0, index - 24) : index]
+        if _NEGATED_PREFIX.search(prefix) is None:
+            return True
+        start = index + len(value)
+    return False
+
+
+def _has_negated(value: str, document: str) -> bool:
+    start = 0
+    while True:
+        index = document.find(value, start)
+        if index < 0:
+            return False
+        prefix = document[max(0, index - 24) : index]
+        if _NEGATED_PREFIX.search(prefix) is not None:
+            return True
+        start = index + len(value)
+    return False
+
+
+def _supported_presence(value: Presence, document: str) -> Presence:
+    if value == "missing":
+        return "missing"
+    if value == "verified":
+        return "verified" if _unnegated("verified", document) else "missing"
+    if value == "not_found":
+        return "not_found" if _unnegated("not_found", document) else "missing"
+    if _unnegated("contradicted", document):
+        return "contradicted"
+    verified = _unnegated("verified", document)
+    not_found = _unnegated("not_found", document)
+    if verified and (not_found or _has_negated("verified", document)):
+        return "contradicted"
+    if _has_negated("verified", document):
+        return "contradicted"
+    if not_found:
+        return "not_found"
     return "missing"
 
 
