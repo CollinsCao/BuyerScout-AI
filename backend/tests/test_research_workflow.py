@@ -154,6 +154,7 @@ class MemoryStore:
         self.results: list[str] = []
         self.profiles = 0
         self.fail_on_save: int | None = None
+        self.fail_finish = False
         self._saves = 0
 
     @contextmanager
@@ -198,6 +199,9 @@ class MemoryStore:
         self.runs[record.id] = record
         return record
 
+    def get_run(self, run_id: UUID) -> ResearchRunRecord | None:
+        return self.runs.get(run_id)
+
     def finish_run(
         self,
         run_id: UUID,
@@ -207,6 +211,10 @@ class MemoryStore:
         error_code: str | None = None,
         usage: dict[str, int] | None = None,
     ) -> ResearchRunRecord:
+        if self.fail_finish:
+            self.fail_finish = False
+            message = "finish failed"
+            raise RuntimeError(message)
         current = self.runs[run_id]
         if current.status in {"completed", "completed_partial", "failed", "cancelled"}:
             return current
@@ -614,6 +622,16 @@ async def test_a_failed_company_write_rolls_back_that_transaction() -> None:
         await _run(store=store)
 
     assert len(store.run_companies) == 1
+    assert store.runs[next(iter(store.runs))].status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_terminal_write_does_not_leave_the_run_running() -> None:
+    store = MemoryStore()
+    store.fail_finish = True
+    with pytest.raises(RuntimeError, match="finish failed"):
+        await _run(store=store)
+
     assert store.runs[next(iter(store.runs))].status == "failed"
 
 

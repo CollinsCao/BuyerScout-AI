@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. It uses fake providers. Live discovery is not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. It uses fake providers. Live discovery is not implemented.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 5 offline company research on `feat/phase-05-offline-company-research` |
+| Phase | 6 research API and CSV export on `feat/phase-06-research-api-export` |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -180,7 +180,33 @@ From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
 | Docker image | `docker build -f backend/Dockerfile .` completed |
 | Golden fixture | 0.0272 seconds, under the 5-second bound |
 
-The eight skipped tests are the PostgreSQL integration tests, including the golden-fixture round trip. They run only against loopback `buyerscout_test`.
+The eight skipped tests in that table are the PostgreSQL integration tests from Phase 5. They run only against loopback `buyerscout_test`.
+
+## Phase 6 research API and CSV
+
+`POST /api/v1/research-runs` returns 202 and a queued run. The workflow continues in the API process. Results and CSV export are available after the run reaches `completed` or `completed_partial`. Responses label `provider_mode` as `fake`. Fixture companies are not real buyers.
+
+The task manager is in-process. It does not resume a run after a restart. Startup marks leftover `queued` and `running` rows `failed` with `process_interrupted`.
+
+Publish the API on `127.0.0.1` only. This phase does not add a dashboard or live providers.
+
+From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Resolved 68 packages and checked 65 |
+| `uv run pytest` without a test database | 194 passed, 22 skipped |
+| `uv run pytest` with the isolated `buyerscout_test` database | 216 passed |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 37 source files |
+| `git diff --check` | No whitespace errors |
+| `docker compose config --quiet` | Configuration parsed |
+| Docker image | `docker build -f backend/Dockerfile -t buyerscout-phase6:local .` completed |
+| Alembic on the smoke database | `0002_research_api` at head |
+| Container smoke | Health 200, ready 200, product intelligence `fake_provider`, create 202, empty fixture run `completed` / `no_new_domains`, CSV `text/csv` attachment, immediate cancel 202, finished and repeated cancel 409 |
+| Golden fixture | 0.0163 seconds, under the 5-second bound |
+
+The 22 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. The container smoke used a separate Postgres on `127.0.0.1:54335` and published the API on `127.0.0.1:8000`. Those containers were removed after the check. Fixture companies are not real buyers, and the golden timing is not field latency.
 
 ## How to work in this repository
 

@@ -1,6 +1,6 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 4 is merged. Phase 5 review fixes are applied and the phase is awaiting merge.
+Status: Phase 5 is merged. Phase 6 research API and CSV export is implemented and awaiting review.
 Last updated: 2026-12-06.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
