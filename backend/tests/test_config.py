@@ -16,6 +16,7 @@ def test_defaults_disable_live_mode_and_bind_localhost() -> None:
     assert settings.database_url is None
     assert settings.bind_host == "127.0.0.1"
     assert settings.bind_port == 8000
+    assert settings.web_origin == "http://127.0.0.1:3000"
     assert settings.live_mode is False
     assert settings.service_name == SERVICE_NAME
     assert settings.version == APP_VERSION

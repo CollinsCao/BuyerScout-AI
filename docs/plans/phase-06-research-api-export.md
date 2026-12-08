@@ -1,6 +1,6 @@
 # Phase 6: Research API and CSV export
 
-Status: implemented on 2026-12-06. Awaiting review. Not merged.
+Status: merged on 2026-12-07 as `af385c388938e95afd478d0673d63e26ae29f6ee` (PR #6). The reviewed implementation commit remains `48995831d378cdf56dfd854ac59e13ab7eef4e3e`.
 
 ## Goal
 

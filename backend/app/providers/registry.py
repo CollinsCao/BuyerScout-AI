@@ -358,10 +358,14 @@ def build_providers(
         raise ProviderError(message, code="live_providers_disabled")
     selected_search = search
     if selected_search is None:
-        selected_search = search_factory() if search_factory is not None else FakeSearchProvider()
+        selected_search = (
+            search_factory()
+            if search_factory is not None
+            else FakeSearchProvider(scenario="offline_demo")
+        )
     return ProviderRegistry(
         search=selected_search,
-        fetch=fetch if fetch is not None else FakePageFetchProvider(),
+        fetch=fetch if fetch is not None else FakePageFetchProvider(scenario="offline_demo"),
         procurement=procurement if procurement is not None else FakeProcurementProvider(),
         llm=llm if llm is not None else FakeLlmProvider(),
         url_policy=url_policy if url_policy is not None else UrlPolicy(ExampleDnsResolver()),

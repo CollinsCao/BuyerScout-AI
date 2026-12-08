@@ -159,26 +159,79 @@ async def test_fixture_run_returns_ranked_results_and_matching_csv(
 
 
 @pytest.mark.asyncio
-async def test_create_does_not_wait_for_an_empty_fixture_run(
+async def test_create_returns_before_the_offline_demo_finishes(
     api_client: _Client,
 ) -> None:
     created = await api_client.post("/api/v1/research-runs", json=_body())
     run_id = created.json()["id"]
     status = await _wait(api_client, run_id)
     exported = await api_client.get(f"/api/v1/research-runs/{run_id}/export.csv")
-
-    assert created.status_code == 202
-    assert status["status"] == "completed"
-    assert status["stop_reason"] == "no_new_domains"
     companies = await api_client.get(f"/api/v1/research-runs/{run_id}/companies")
     second = await api_client.post("/api/v1/research-runs", json=_body())
-    second_status = await _wait(api_client, second.json()["id"])
+    second_id = second.json()["id"]
+    second_status = await _wait(api_client, second_id)
+    second_companies = await api_client.get(f"/api/v1/research-runs/{second_id}/companies")
+    names = {item["canonical_name"] for item in companies.json()["companies"]}
+    second_names = {item["canonical_name"] for item in second_companies.json()["companies"]}
 
-    assert companies.json()["companies"] == []
+    assert created.status_code == 202
+    assert created.json()["status"] == "queued"
+    assert status["status"] == "completed"
+    assert status["stop_reason"] == "no_new_domains"
+    assert "Harbor Appliance Imports" in names
+    assert "Overseas Appliance Trading" in names
+    assert "Summit Appliance Manufacturing" in names
     assert exported.status_code == 200
     assert exported.text.splitlines()[0].startswith("company_name,")
     assert status["progress"]["provider_usage"]["search"] == 3
     assert second_status["progress"]["provider_usage"]["search"] == 3
+    assert "Harbor Appliance Imports" in second_names
+
+
+@pytest.mark.asyncio
+async def test_offline_demo_keeps_rejected_companies_off_the_qualified_shortlist(
+    api_client: _Client,
+) -> None:
+    created = await api_client.post(
+        "/api/v1/research-runs",
+        json=_body(
+            product_description=(
+                "Residential dishwashers for sale to United States importers, "
+                "distributors, and wholesalers."
+            ),
+            buyer_categories=["importer", "distributor", "wholesaler"],
+        ),
+    )
+    run_id = created.json()["id"]
+    await _wait(api_client, run_id)
+    response = await api_client.get(
+        f"/api/v1/research-runs/{run_id}/companies",
+        params={"limit": 20},
+    )
+    companies = response.json()["companies"]
+    by_domain = {item["canonical_domain"]: item for item in companies}
+    qualified = [
+        item["canonical_domain"]
+        for item in companies
+        if item["qualification"] == "qualified"
+    ]
+
+    assert response.status_code == 200
+    assert qualified == ["importer.example", "rheinwerk.example", "northline.example"]
+    rheinwerk = by_domain["rheinwerk.example"]
+    assert rheinwerk["us_presence"] == "verified"
+    assert any("headquartered in Germany" in item["excerpt"] for item in rheinwerk["evidence"])
+    overseas = by_domain["overseas.example"]
+    assert overseas["qualification"] == "unqualified"
+    assert overseas["us_presence"] is None
+    assert overseas["score_earned"] > 0
+    assert "verified U.S. market presence is required" in overseas["qualification_reasons"]
+    assert by_domain["contested.example"]["us_presence"] == "contradicted"
+    assert by_domain["atlas.example"]["us_presence"] == "not_found"
+    summit = by_domain["summit.example"]
+    assert summit["qualification"] == "rejected"
+    assert "competitor-only" in summit["qualification_reasons"]
+    assert summit["evidence"]
 
 
 @pytest.mark.asyncio

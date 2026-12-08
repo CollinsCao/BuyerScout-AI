@@ -10,6 +10,7 @@ from typing import Literal
 from app.domain.contracts import IndustryPack
 
 Qualification = Literal["qualified", "unqualified", "rejected"]
+US_PRESENCE_GATE = "verified U.S. market presence is required"
 _PRODUCT_BASE = 25
 _ROLE_BASE = 20
 _GEO_BASE = 15
@@ -151,6 +152,8 @@ def score_company(facts: CompanyScoreInput, pack: IndustryPack) -> CompanyScore:
         failed.append("verified buyer role is missing")
     if not _has_verifying_evidence(facts):
         failed.append("verifying evidence is missing")
+    if facts.us_presence != "verified":
+        failed.append(US_PRESENCE_GATE)
     if verified_competitor and not verified_buyer:
         return CompanyScore("rejected", earned, applicable, components, ("competitor-only",))
     if failed:

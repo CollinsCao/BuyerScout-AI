@@ -38,3 +38,54 @@ jobs:
       - run: uv run pytest
       - run: uv run ruff check .
       - run: uv run mypy
+
+  dashboard:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buyerscout
+          POSTGRES_PASSWORD: buyerscout
+          POSTGRES_DB: buyerscout_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buyerscout -d buyerscout_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      BUYERSCOUT_DATABASE_URL: postgresql+psycopg://buyerscout:buyerscout@127.0.0.1:5432/buyerscout_test
+      BUYERSCOUT_WEB_ORIGIN: http://127.0.0.1:3000
+      BUYERSCOUT_LIVE_MODE: "false"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          enable-cache: true
+          working-directory: backend
+      - working-directory: backend
+        run: uv sync --locked
+      - working-directory: backend
+        run: uv run alembic upgrade head
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: npm ci
+      - working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - working-directory: frontend
+        run: npm run lint
+      - working-directory: frontend
+        run: npm run typecheck
+      - working-directory: frontend
+        run: npm run build
+      - working-directory: frontend
+        run: npm run test:e2e

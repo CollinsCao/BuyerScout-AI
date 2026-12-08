@@ -193,12 +193,13 @@ class ResearchRunList(BaseModel):
 
 
 class EvidenceView(BaseModel):
-    """A source URL and the time it was retrieved."""
+    """A source URL, the stored excerpt, and the time it was retrieved."""
 
     model_config = ConfigDict(extra="forbid")
 
     url: str
     source_type: str
+    excerpt: str
     retrieved_at: datetime
 
 
@@ -231,6 +232,8 @@ class CompanyResult(BaseModel):
     company_id: UUID
     canonical_name: str
     canonical_domain: str | None
+    us_presence: str | None
+    geographies: list[str]
     buyer_roles: list[str]
     qualification: str
     score_earned: int
@@ -764,7 +767,12 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
             role.role for role in store.list_roles(run_id=run_id, company_id=item.company_id)
         ]
         evidence = [
-            EvidenceView(url=row.url, source_type=row.source_type, retrieved_at=row.retrieved_at)
+            EvidenceView(
+                url=row.url,
+                source_type=row.source_type,
+                excerpt=row.excerpt,
+                retrieved_at=row.retrieved_at,
+            )
             for row in store.list_evidence(run_id=run_id, company_id=item.company_id)
         ]
         signals = [
@@ -818,6 +826,8 @@ def _company_from_loaded(item: _Loaded) -> CompanyResult:
         company_id=item.company_id,
         canonical_name=item.name,
         canonical_domain=item.domain,
+        us_presence=item.us_presence,
+        geographies=item.geographies,
         buyer_roles=item.roles,
         qualification=item.qualification,
         score_earned=item.earned,

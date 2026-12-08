@@ -4,9 +4,9 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 6 is the approved implementation scope: the research HTTP API and CSV export. Do not start the dashboard, live providers, or deployment until the user explicitly approves that phase.
+Phase 7, the local dashboard in fixture mode, is implemented and awaiting review. Do not merge it, do not start Phase 8, and do not enable live providers until the user explicitly approves that work.
 
-Follow [docs/plans/phase-06-research-api-export.md](docs/plans/phase-06-research-api-export.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md).
+Follow [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md). Verified U.S. market presence is a qualification gate, decided in [docs/adr/004-us-market-presence-qualification.md](docs/adr/004-us-market-presence-qualification.md). Weights and the qualification threshold stay in the industry pack.
 
 ## Read before changing the project
 

@@ -89,7 +89,8 @@ def test_missing_geography_and_commercial_fit_follow_the_rubric() -> None:
     assert matched.components["commercial_fit"] == 8
 
 
-def test_missing_us_presence_scores_zero_and_is_not_a_gate() -> None:
+def test_unverified_us_presence_scores_zero_and_blocks_the_shortlist() -> None:
+    """Weights and the threshold stay put. Presence is a gate, not a new point table."""
     missing = score_company(
         _facts(
             us_presence=None,
@@ -103,14 +104,32 @@ def test_missing_us_presence_scores_zero_and_is_not_a_gate() -> None:
     )
     contradicted = score_company(_facts(us_presence="contradicted"), _pack())
     absent = score_company(_facts(us_presence="not_found"), _pack())
+    unknown = score_company(_facts(us_presence="unknown"), _pack())
+    foreign_headquarters = score_company(_facts(us_presence="verified"), _pack())
 
-    assert missing.components["geographic_relevance"] == 0
+    assert missing.components == {
+        "product_relevance": 18,
+        "buyer_role_compatibility": 20,
+        "geographic_relevance": 0,
+        "buying_signal_strength": 15,
+        "evidence_quality": 8,
+    }
     assert missing.earned == 61
     assert missing.applicable == 85
-    assert missing.qualification == "qualified"
-    assert missing.failed_gates == ()
+    assert missing.qualification == "unqualified"
+    assert missing.failed_gates == ("verified U.S. market presence is required",)
     assert contradicted.components["geographic_relevance"] == 0
+    assert contradicted.qualification == "unqualified"
+    assert contradicted.earned == 53
+    assert "verified U.S. market presence is required" in contradicted.failed_gates
+    assert "score below threshold" not in contradicted.failed_gates
+    assert absent.qualification == "unqualified"
     assert absent.components["geographic_relevance"] == 0
+    assert unknown.qualification == "unqualified"
+    assert unknown.failed_gates == ("verified U.S. market presence is required",)
+    assert foreign_headquarters.qualification == "qualified"
+    assert foreign_headquarters.components["geographic_relevance"] == 15
+    assert foreign_headquarters.failed_gates == ()
 
 
 def test_competitor_only_is_rejected_and_a_snippet_cannot_verify() -> None:

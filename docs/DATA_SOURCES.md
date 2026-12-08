@@ -24,7 +24,7 @@ Discovery does not start from a user-supplied company list. The search adapter s
 
 These constraints come from the product and from stable public facts. They do not depend on a vendor’s current JSON schema.
 
-- The MVP geography is the United States. A company needs evidenced U.S. presence.
+- The MVP geography is the United States. Qualification requires verified U.S. market presence. Unknown, missing, and contradicted presence stay off the qualified shortlist. A company headquartered outside the United States remains eligible when verified evidence shows relevant U.S. commercial activity. [adr/004-us-market-presence-qualification.md](adr/004-us-market-presence-qualification.md) records that gate. The scoring weights are unchanged.
 - SAM.gov is the U.S. federal procurement system. Federal opportunities are in scope for buying signals. State, city, university, and private procurement portals are not implied by a SAM.gov integration.
 - Appliance importers, distributors, retailers, and foodservice dealers will usually be found through public web pages, not through SAM.gov.
 - Pages retrieved from the public web are untrusted input.
@@ -110,7 +110,7 @@ The project respects posted access limits. It does not rotate identities, solve 
 
 ## Fixture provider
 
-Tests and the local dashboard demo use checked-in responses that implement the same ports. Fixture URLs use reserved example hosts. Phase 3 fake search, fetch, and procurement responses set `provider_mode` to `fake` and are not live provider output. A fixture run sets its data source to `fixture` on the research run so it cannot be reported as a live discovery. The fake payloads are not a seed company list for discovery.
+Tests and the local dashboard demo use checked-in responses that implement the same ports. Fixture URLs use reserved example hosts. Phase 3 fake search, fetch, and procurement responses set `provider_mode` to `fake` and are not live provider output. The dashboard's default offline catalog is the same kind of checked-in provider output. A fixture run sets its data source to `fixture` on the research run so it cannot be reported as a live discovery. The fake payloads are not a seed company list for discovery.
 
 ## Verification required before Phase 8
 

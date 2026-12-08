@@ -127,10 +127,13 @@ Phase 5 accepts the research loop on checked-in fixtures with no network access.
 
 The operator-facing score is a normalized 0–100 value with a component breakdown. Weights, point tables, and the qualification threshold live in the versioned industry pack. The ranking engine reads that pack. The initial weights are documented in [ARCHITECTURE.md](ARCHITECTURE.md#10-scoring) and are stored in the home appliances pack. The ranking engine is not implemented in Phase 2. A company is qualified only when every qualification gate passes. The dashboard defaults to qualified companies first and still exposes the other researched companies with the reasons they failed a gate.
 
+Verified U.S. market presence is one of those gates. Unknown, missing, or contradicted presence keeps the company off the qualified shortlist. The score, evidence, and rejection reason stay stored and visible. A company headquartered outside the United States remains eligible when verified evidence shows relevant U.S. commercial activity. This rule does not change the pack weights or the qualification threshold. [adr/004-us-market-presence-qualification.md](adr/004-us-market-presence-qualification.md) records the decision.
+
 ## Integrity policy
 
 - Search snippets may justify discovery. They do not verify a material claim.
-- U.S. presence is `verified`, `not_found`, or `contradicted`. It never defaults to verified.
+- U.S. presence is `verified`, `not_found`, or `contradicted`. It never defaults to verified. Missing and unknown presence stay unset.
+- Qualification requires `verified` U.S. market presence. A foreign headquarters does not replace that evidence and does not block a company that has it.
 - Free-text operator notes may guide query wording. They never add score points.
 - Industry-pack keywords are search hints, not evidence about a company.
 - A model-proposed URL is kept only when it is a member of the URLs retrieved for that run.

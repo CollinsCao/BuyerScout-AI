@@ -415,7 +415,13 @@ async def test_golden_fixture_qualifies_and_ranks_the_hand_calculated_shortlist(
     assert by_domain["importer.example"].roles == ["importer"]
     assert by_domain["multi.example"].roles == ["importer", "competitor"]
     assert by_domain["maker.example"].qualification == "rejected"
-    assert by_domain["nous.example"].components["geographic_relevance"] == 0
+    nous = by_domain["nous.example"]
+    assert nous.qualification == "unqualified"
+    assert nous.components["geographic_relevance"] == 0
+    nous_row = next(row for row in store.run_companies if row.company_id == nous.company_id)
+    assert nous_row.score_earned == nous.earned
+    assert "verified U.S. market presence is required" in nous_row.explanation
+    assert any(item.company_id == nous.company_id for item in store.evidence)
     assert "commercial_fit" not in by_domain["importer.example"].components
     assert store.runs[outcome.run_id].industry_pack_hash
     assert store.runs[outcome.run_id].status == "completed"
@@ -487,6 +493,15 @@ def test_negated_statements_do_not_become_positive_claims() -> None:
     assert labeled.roles == ["importer"]
     assert labeled.us_presence == "verified"
     assert mixed.us_presence == "contradicted"
+    foreign = extract_company_facts(
+        "company-name: Rheinwerk Kitchen Supply\n"
+        "headquarters: Germany\n"
+        "buyer-role: distributor\n"
+        "us-presence: verified\n"
+        "Rheinwerk Kitchen Supply is headquartered in Germany and sells in the United States.\n"
+    )
+    assert foreign.us_presence == "verified"
+    assert foreign.roles == ["distributor"]
 
 
 @pytest.mark.asyncio
@@ -637,3 +652,70 @@ async def test_a_failed_terminal_write_does_not_leave_the_run_running() -> None:
 
 def test_database_sessions_is_available_for_the_integration_suite() -> None:
     assert DatabaseSessions is not None
+
+
+@pytest.mark.asyncio
+async def test_offline_demo_keeps_foreign_headquarters_and_blocks_unverified_presence() -> None:
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    product = ProductInput(
+        industry_id="home_appliances",
+        product_description=(
+            "Residential dishwashers for sale to United States importers, "
+            "distributors, and wholesalers."
+        ),
+        geography=GeographicConstraint(country="US"),
+        buyer_categories=["importer", "distributor", "wholesaler"],
+    )
+    registry = build_providers(Settings())
+    run = registry.open_run("offline-demo")
+    store = MemoryStore()
+    outcome = await run_research(
+        product=product,
+        pack=pack,
+        run=run,
+        sessions=store,  # type: ignore[arg-type]
+        now=NOW,
+    )
+    by_domain = {item.domain: item for item in outcome.companies}
+    explanations = {row.company_id: row.explanation for row in store.run_companies}
+
+    assert outcome.status == "completed"
+    assert set(by_domain) == {
+        "importer.example",
+        "rheinwerk.example",
+        "northline.example",
+        "overseas.example",
+        "summit.example",
+        "contested.example",
+        "atlas.example",
+    }
+    assert [item.domain for item in outcome.qualified] == [
+        "importer.example",
+        "rheinwerk.example",
+        "northline.example",
+    ]
+    rheinwerk = by_domain["rheinwerk.example"]
+    assert rheinwerk.components["geographic_relevance"] == 15
+    rheinwerk_page = next(
+        item for item in store.evidence if item.company_id == rheinwerk.company_id
+    )
+    assert "headquartered in Germany" in rheinwerk_page.excerpt
+    assert "United States commercial activity" in rheinwerk_page.excerpt
+    for domain in ("overseas.example", "contested.example", "atlas.example"):
+        company = by_domain[domain]
+        assert company.qualification == "unqualified"
+        assert company.components["geographic_relevance"] == 0
+        assert company.earned * 100 >= 60 * company.applicable
+        assert explanations[company.company_id]
+        assert "verified U.S. market presence is required" in explanations[company.company_id]
+        assert "score below threshold" not in explanations[company.company_id]
+        assert any(item.company_id == company.company_id for item in store.evidence)
+    summit = by_domain["summit.example"]
+    assert summit.qualification == "rejected"
+    assert summit.earned > 0
+    assert "competitor-only" in explanations[summit.company_id]
+    stored = {company.canonical_domain: company.us_presence for company in store.companies.values()}
+    assert stored["rheinwerk.example"] == "verified"
+    assert stored["overseas.example"] is None
+    assert stored["contested.example"] == "contradicted"
+    assert stored["atlas.example"] == "not_found"

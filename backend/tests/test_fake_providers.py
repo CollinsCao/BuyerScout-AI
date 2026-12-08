@@ -131,3 +131,45 @@ async def test_fake_timestamps_follow_an_injected_clock() -> None:
     response = await provider.search(_search())
 
     assert response.results[0].retrieved_at == moment
+
+
+@pytest.mark.asyncio
+async def test_offline_demo_pages_stay_on_reserved_example_hosts() -> None:
+    search = FakeSearchProvider(scenario="offline_demo")
+    first = await search.search(_search())
+    second = await search.search(_search())
+    third = await search.search(_search())
+    fetch = FakePageFetchProvider(scenario="offline_demo")
+    page = await fetch.fetch(_fetch("https://rheinwerk.example/us"))
+
+    assert [item.url for item in first.results] == [
+        "https://importer.example/catalog",
+        "https://rheinwerk.example/us",
+        "https://northline.example/line",
+        "https://overseas.example/about",
+        "https://summit.example/factory",
+    ]
+    assert [item.url for item in second.results] == [
+        "https://contested.example/about",
+        "https://atlas.example/about",
+    ]
+    assert third.results == []
+    assert first.provider_mode == "fake"
+    assert "headquartered in Germany" in page.content
+    assert "us-presence: verified" in page.content
+
+
+@pytest.mark.asyncio
+async def test_offline_demo_restarts_the_catalog_for_each_run() -> None:
+    search = FakeSearchProvider(scenario="offline_demo")
+    first = await search.search(_search())
+    await search.search(_search())
+    await search.search(_search())
+    restarted = await search.search(SearchRequest(
+        query="dishwasher importer",
+        limit=5,
+        timeout_seconds=5,
+        run_id="run-b",
+    ))
+
+    assert [item.url for item in restarted.results] == [item.url for item in first.results]

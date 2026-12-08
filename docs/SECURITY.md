@@ -1,7 +1,7 @@
 # BuyerScout AI — Security and cost controls
 
-Status: Phase 3 implements the URL policy below. It does not open live connections.
-Last updated: 2026-12-03.
+Status: Phase 3 implements the URL policy below. Phase 7 keeps the dashboard on the local machine. It does not open live connections.
+Last updated: 2026-12-07.
 Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 
 ## Credentials
@@ -17,7 +17,7 @@ The local Compose password is a development default for PostgreSQL on the local 
 
 ## Network exposure
 
-The API binds to `127.0.0.1` by default. The MVP has no user authentication. Do not publish the API or the dashboard to the public internet in this configuration. A later ADR is required before authentication and a non-local deployment are added.
+The API binds to `127.0.0.1` by default. The dashboard is a local Next.js app and calls only the API origin baked in at build time (`NEXT_PUBLIC_BUYERSCOUT_API_ORIGIN`, default `http://127.0.0.1:8000`). CORS allows `BUYERSCOUT_WEB_ORIGIN` (default `http://127.0.0.1:3000`) and the localhost alias of that same port. The allowlist is not `*`. Allowed methods are GET, POST, and OPTIONS. Allowed request headers are `Content-Type` and `Idempotency-Key`. The MVP has no user authentication. Do not publish the API or the dashboard to the public internet in this configuration. A later ADR is required before authentication and a non-local deployment are added.
 
 Outbound calls are limited to:
 

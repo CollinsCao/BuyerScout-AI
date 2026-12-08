@@ -88,3 +88,14 @@ async def test_a_database_failure_does_not_return_the_secret_or_a_traceback() ->
     assert response.json()["error"]["code"] == "database_unavailable"
     assert "leak-me" not in response.text
     assert "Traceback" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_dashboard_origin_can_call_the_local_api(client: httpx.AsyncClient) -> None:
+    allowed = await client.get("/health", headers={"Origin": "http://127.0.0.1:3000"})
+    alias = await client.get("/health", headers={"Origin": "http://localhost:3000"})
+    other = await client.get("/health", headers={"Origin": "https://example.com"})
+
+    assert allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+    assert alias.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "access-control-allow-origin" not in other.headers

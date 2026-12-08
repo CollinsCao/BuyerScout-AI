@@ -338,7 +338,7 @@ The LLM may propose a link. The link counts only when the claim is `verified`.
 | U.S. presence is verified and a requested region is not evidenced | 10 |
 | U.S. presence is `not_found`, `contradicted`, or missing | 0 |
 
-Missing U.S. presence scores zero and is not stored as a confirmed negative. It is not a separate qualification gate. `DATA_SOURCES.md` also says a company needs evidenced U.S. presence. That sentence is not a gate in this rubric. Changing qualification to require U.S. presence needs an explicit product decision.
+Missing U.S. presence scores zero and is not stored as a confirmed negative. `not_found` and `contradicted` also score zero. Verified U.S. market presence is a qualification gate, recorded in [adr/004-us-market-presence-qualification.md](adr/004-us-market-presence-qualification.md). Any presence other than `verified` keeps the company off the qualified shortlist. A headquarters outside the United States does not fail the gate when presence is verified, and it is not a stored scoring field. The pack weights and threshold are unchanged.
 
 ### Commercial fit
 
@@ -373,8 +373,9 @@ A run-company is `qualified` only when all of the following are true:
 - At least one buyer-compatible role is verified.
 - At least one verified claim cites `page_extract` or `procurement_notice` evidence.
 - The company is not competitor-only.
+- U.S. market presence is `verified`. Any other state, including missing, fails the gate `verified U.S. market presence is required`.
 
-A competitor-only company is `rejected`. Every other failed gate is `unqualified`. The explanation lists the failed gates.
+A competitor-only company is `rejected`, and its failed-gate list is exactly `competitor-only`. Every other failed gate is `unqualified`. The explanation lists the failed gates. The company, its score, and its evidence remain stored.
 
 ## 11. Industry configuration
 
@@ -600,6 +601,7 @@ Phase 1 reads:
 | `BUYERSCOUT_BIND_HOST` | `127.0.0.1` |
 | `BUYERSCOUT_BIND_PORT` | `8000` |
 | `BUYERSCOUT_LIVE_MODE` | `false` |
+| `BUYERSCOUT_WEB_ORIGIN` | `http://127.0.0.1:3000` |
 
 Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until the phase that reads them. Live mode remains false unless the operator sets it.
 
@@ -614,19 +616,21 @@ Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until
 | Evaluation | Metrics in [EVALUATION.md](EVALUATION.md) | None for the fixture suite |
 | Optional manual | One live run enabled by the operator | Live, outside CI |
 
-CI runs pytest, Ruff, and mypy. It does not receive provider credentials and it does not start PostgreSQL until a later phase adds a database test that is still offline from paid APIs. Phase 1 ready-check tests use the unset-database path only.
+CI runs pytest, Ruff, and mypy against PostgreSQL, then a dashboard job that lints, typechecks, builds, and runs Playwright. It does not receive provider credentials. Database tests stay on loopback `buyerscout_test` and do not call paid APIs. Phase 1 ready-check tests still cover the unset-database path.
 
 The Phase 5 offline end-to-end fixture test must finish in under 5 seconds. That bound is a regression guard for the offline path, not a live-service SLA.
 
 ## 19. Frontend
 
-Phase 7 adds a Next.js, TypeScript, Tailwind, and shadcn/ui app. Routes:
+Phase 7 adds a Next.js, TypeScript, Tailwind, and shadcn/ui app in `frontend/`. Routes:
 
 - `/` creates a run and lists recent runs.
-- `/runs/[id]` shows status, qualified companies, and other researched companies.
-- `/runs/[id]/companies/[companyId]` shows evidence, claims, roles, and signals.
+- `/runs/[id]` shows status, the qualified shortlist, and the other researched companies with the reasons they are held.
+- `/runs/[id]/companies/[companyId]` shows the score breakdown, verified and inferred claims, evidence links and excerpts, buying signals, and U.S. presence.
 
-The export button calls the CSV endpoint. The UI has no chat surface. It talks only to the local API origin configured at build time.
+The export control calls the CSV endpoint. The UI has no chat surface and no free-form agent transcript. The browser calls only `NEXT_PUBLIC_BUYERSCOUT_API_ORIGIN`, which defaults to `http://127.0.0.1:8000` and is fixed at build time. The API allows `BUYERSCOUT_WEB_ORIGIN` and the localhost alias of that same port. The allowlist is not `*`.
+
+With live mode off, the default search and fetch providers return the checked-in offline catalog on reserved `*.example` hosts. That catalog is fixture provider output. It is not a user-supplied company list and it is not live discovery. The screen says so.
 
 ## 20. Traceability
 
