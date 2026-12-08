@@ -1,6 +1,8 @@
 """Typed provider requests and responses.
 
-Fake results use provider_mode "fake". This phase has no live result label.
+`provider_mode` is `fake` for ordinary offline results, `demo` for the
+checked-in catalog, and `live` for a real provider response. Adapters do not
+invent URLs or source metadata.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.providers.errors import ProviderError
+
+ProviderMode = Literal["fake", "demo", "live"]
 
 _HTTP = {"http", "https"}
 
@@ -27,6 +31,7 @@ class ProviderUsage(BaseModel):
     attempted: int = Field(ge=0)
     succeeded: int = Field(ge=0)
     failed: int = Field(ge=0)
+    reported_units: int | None = Field(default=None, ge=0)
 
 
 class SearchRequest(BaseModel):
@@ -49,7 +54,7 @@ class SearchResult(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     snippet: str = Field(min_length=1, max_length=1000)
     provider: str = Field(min_length=1, max_length=80)
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderMode
     retrieved_at: datetime
     rank: int | None = Field(default=None, ge=1)
     source_metadata: dict[str, str] = Field(default_factory=dict)
@@ -70,7 +75,7 @@ class SearchResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider: str = Field(min_length=1, max_length=80)
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderMode
     query: str
     results: list[SearchResult]
     usage: ProviderUsage
@@ -123,6 +128,7 @@ class FetchRequest(BaseModel):
     max_bytes: int = Field(ge=1, le=1_000_000)
     run_id: str | None = Field(default=None, max_length=80)
     connection: ConnectionTarget | None = None
+    skip_robots: bool = False
 
 
 class FetchResponse(BaseModel):
@@ -139,7 +145,7 @@ class FetchResponse(BaseModel):
     redirects: list[RedirectHop] = Field(default_factory=list)
     location: str | None = Field(default=None, max_length=2048)
     provider: str = Field(min_length=1, max_length=80)
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderMode
     usage: ProviderUsage
 
 
@@ -178,7 +184,7 @@ class ProcurementNotice(BaseModel):
     posted_at: date | None = None
     excerpt: str = Field(min_length=1, max_length=1000)
     provider: str = Field(min_length=1, max_length=80)
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderMode
     retrieved_at: datetime
     source_metadata: dict[str, str] = Field(default_factory=dict)
 
@@ -198,7 +204,7 @@ class ProcurementResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider: str = Field(min_length=1, max_length=80)
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderMode
     query: str
     notices: list[ProcurementNotice]
     usage: ProviderUsage

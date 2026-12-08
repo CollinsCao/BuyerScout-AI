@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. Phase 7 adds a local dashboard for that API. It uses fake providers and a checked-in offline catalog. Live discovery is not implemented. Qualification requires verified U.S. market presence. A company headquartered outside the United States remains eligible when that presence is verified.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. Phase 7 adds a local dashboard for that API. Phase 8 adds live provider adapters. They stay off unless live mode and credentials are set, and they have not been called against the paid APIs. Qualification requires verified U.S. market presence. A company headquartered outside the United States remains eligible when that presence is verified.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 7 local dashboard on `feat/phase-07-dashboard`, awaiting review |
+| Phase | 8 live providers, contract-tested, not live-verified |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -56,6 +56,7 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md) | Phase 2 implementation plan |
 | [docs/plans/phase-03-provider-ports.md](docs/plans/phase-03-provider-ports.md) | Phase 3 implementation plan |
 | [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md) | Phase 7 implementation plan |
+| [docs/plans/phase-08-live-providers.md](docs/plans/phase-08-live-providers.md) | Phase 8 implementation plan |
 
 ## Architecture in brief
 
@@ -252,6 +253,33 @@ From this session on 2026-12-07, Python 3.12.16 and uv 0.13.10. PostgreSQL was `
 The 23 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. Playwright used port 3017 because port 3000 was already taken on this machine. CI uses port 3000. The Playwright timing is a fixture-path check. It is not field latency. Fixture companies are not real buyers.
 
 The quality gate on 2026-12-08, still on Python 3.12.16, uv 0.13.10, and the same `buyerscout_test` database on `127.0.0.1:54334`, recorded `uv run ruff check .` clean, mypy success for 38 files, 226 pytest passes in 6.27s with the database, 202 passes and 24 skips in 1.38s without it, and the golden fixture at 0.0289 seconds. Frontend lint, typecheck, and the Next.js 16.5.1 production build passed. Playwright passed 11 tests in 9.5s on desktop Chrome at 1440×900, using port 3018 because port 3000 was taken. `git diff --check` was clean. `docker compose config --quiet` parsed, and `docker build -f backend/Dockerfile -t buyerscout-phase7-gate:local .` completed. The image answered health 200 and ready 200 with `demo_mode` false, published only on `127.0.0.1:8001`. The smoke container was removed after the check.
+
+## Phase 8 live providers
+
+Live mode stays off. Fake mode still makes no provider call and can return no companies. Demo mode still serves the checked-in catalog and labels it `demo`. A research run stores that mode, so a finished demo run stays demo if the process later runs live.
+
+Turning live mode on requires `BUYERSCOUT_TAVILY_API_KEY`, `BUYERSCOUT_ANTHROPIC_API_KEY`, and a documented `BUYERSCOUT_ANTHROPIC_MODEL`. Firecrawl and SAM.gov stay off unless their enable flags and keys are set. Missing credentials refuse startup. They do not load fixtures. Direct fetch dials the address pinned by the URL policy. Dollar cost stays unknown.
+
+No paid API was called for this phase. From `backend/`, `uv run python -m app.live_smoke` prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`.
+
+Checked on 2026-12-08, Python 3.12 via uv, against a new Postgres published only on `127.0.0.1:54336` with database `buyerscout_test`:
+
+| Check | Result |
+| --- | --- |
+| `uv run pytest` with `buyerscout_test` | 240 passed in 4.58s |
+| `uv run pytest` without a test database | 215 passed, 25 skipped in 2.74s |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 49 source files |
+| `npm run lint` | Passed |
+| `npm run typecheck` | Passed |
+| `npm run build` | Next.js 16.5.1 compiled successfully |
+| `npx playwright test` | 11 passed in 10.9s, desktop Chrome at 1440×900, web port 3001 |
+| `docker compose config --quiet` | Configuration parsed |
+| `uv run alembic current` on `127.0.0.1:54336` | `0003_provider_mode` (head) |
+| `docker build -f backend/Dockerfile -t buyerscout-phase8:local .` | Image built |
+| Image on `127.0.0.1:8001` | Health 200 and ready 200 with `database: ok`. Live mode and demo mode were false. The container was removed after the check. |
+
+The 25 skipped tests are the PostgreSQL integration tests. Playwright used port 3001 because port 3000 was already taken. Those runs used demo mode and did not call Tavily, Firecrawl, SAM.gov, or Anthropic. Fixture companies are not real buyers.
 
 ## How to work in this repository
 

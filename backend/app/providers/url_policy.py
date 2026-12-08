@@ -18,6 +18,7 @@ Tests inject a resolver. This module does not call the system resolver.
 from __future__ import annotations
 
 import ipaddress
+import socket
 from typing import NoReturn, Protocol
 from urllib.parse import urljoin, urlsplit
 
@@ -101,6 +102,26 @@ class ValidatedTarget(BaseModel):
     port: int = Field(ge=1, le=65535)
     pinned_addresses: list[str] = Field(min_length=1)
     registrable_domain: str
+
+
+class SystemDnsResolver:
+    """Resolve a hostname at request time. Results are not cached."""
+
+    def resolve(self, host: str) -> list[str]:
+        try:
+            answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            message = "URL host did not resolve"
+            raise ProviderError(message, code="fetch_blocked") from exc
+        addresses: list[str] = []
+        for answer in answers:
+            sockaddr = answer[4]
+            if not sockaddr:
+                continue
+            address = str(sockaddr[0])
+            if address not in addresses:
+                addresses.append(address)
+        return addresses
 
 
 class ExampleDnsResolver:

@@ -48,7 +48,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function listIndustries(): Promise<{ industries: Industry[]; demo_mode: boolean }> {
+export function listIndustries(): Promise<{
+  industries: Industry[];
+  demo_mode: boolean;
+  provider_mode?: "fake" | "demo" | "live";
+}> {
   return request("/api/v1/industries");
 }
 

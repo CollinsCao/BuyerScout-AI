@@ -49,9 +49,11 @@ def test_search_request_rejects_limits_above_the_architecture_ceiling() -> None:
         SearchRequest(query="dishwasher importer", limit=6, timeout_seconds=5)
 
 
-def test_search_result_rejects_a_live_label_and_a_non_http_url() -> None:
+def test_search_result_accepts_live_and_rejects_an_unknown_label() -> None:
+    live = _result(provider_mode="live")
+    assert live.provider_mode == "live"
     with pytest.raises(ValidationError):
-        _result(provider_mode="live")
+        _result(provider_mode="recorded")
     with pytest.raises(ValidationError):
         _result(url="file:///etc/passwd")
 

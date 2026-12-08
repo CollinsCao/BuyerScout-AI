@@ -27,6 +27,24 @@ Presence = Literal["verified", "not_found", "contradicted", "missing"]
 Directness = Literal["direct", "indirect", "inferred"]
 
 
+class CitedText(BaseModel):
+    """A normalized value and the page excerpt that supports it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = ""
+    excerpt: str = ""
+
+
+class CitedRole(BaseModel):
+    """A pack role id and the page excerpt that supports it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_id: str = ""
+    excerpt: str = ""
+
+
 class SignalFact(BaseModel):
     """A buying signal copied from a source line."""
 
@@ -51,11 +69,17 @@ class CompanyExtraction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     canonical_name: str = ""
+    name_excerpt: str = ""
     roles: list[str] = Field(default_factory=list)
+    role_evidence: list[CitedRole] = Field(default_factory=list)
     us_presence: Presence = "missing"
+    presence_excerpt: str = ""
     regions: list[str] = Field(default_factory=list)
+    region_evidence: list[CitedText] = Field(default_factory=list)
     product_attributes: list[str] = Field(default_factory=list)
+    attribute_evidence: list[CitedText] = Field(default_factory=list)
     characteristics: list[str] = Field(default_factory=list)
+    characteristic_evidence: list[CitedText] = Field(default_factory=list)
     signals: list[SignalFact] = Field(default_factory=list)
 
 

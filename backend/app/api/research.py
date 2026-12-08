@@ -41,9 +41,14 @@ FIXTURE_NOTICE = (
     "catalog is not loaded. Companies in this response are not real buyers."
 )
 DEMO_FIXTURE_NOTICE = (
-    "provider_mode is fake. This shortlist is the offline demonstration catalog. "
+    "provider_mode is demo. This shortlist is the offline demonstration catalog. "
     "These companies are checked-in fixtures and are not real buyers."
 )
+LIVE_NOTICE = (
+    "provider_mode is live. Companies and evidence in this run came from provider "
+    "results. An empty qualified shortlist is a valid result."
+)
+ProviderModeName = Literal["fake", "demo", "live"]
 _TERMINAL = {"completed", "completed_partial", "failed", "cancelled"}
 _EXPORTABLE = {"completed", "completed_partial"}
 _PAGE_MAX = 100
@@ -182,7 +187,7 @@ class ResearchRunStatus(BaseModel):
     industry_id: str
     industry_pack_version: int
     industry_pack_hash: str
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderModeName
     fixture_notice: str
     progress: ResearchProgress
 
@@ -249,7 +254,7 @@ class CompanyResult(BaseModel):
     evidence: list[EvidenceView]
     buying_signals: list[SignalView]
     claims: list[ClaimView]
-    provider_mode: Literal["fake"]
+    provider_mode: ProviderModeName
     fixture_notice: str
 
 
@@ -282,6 +287,7 @@ class IndustryList(BaseModel):
 
     industries: list[IndustrySummary]
     demo_mode: bool
+    provider_mode: ProviderModeName
 
 
 _ERRORS: dict[int | str, dict[str, Any]] = {
@@ -300,6 +306,7 @@ def list_industries(request: Request) -> IndustryList:
     return IndustryList(
         industries=[_industry_summary(pack) for pack in packs.values()],
         demo_mode=_demo_mode(request),
+        provider_mode=_process_mode(request),
     )
 
 
@@ -344,7 +351,16 @@ async def create_research_run(
             "the research run limit for this process has been reached",
             retryable=True,
         )
-    created, inserted = _insert_run(factory, pack, body, product, limits, key, digest)
+    created, inserted = _insert_run(
+        factory,
+        pack,
+        body,
+        product,
+        limits,
+        key,
+        digest,
+        _process_mode(request),
+    )
     if not inserted:
         return CreatedRun(id=created.id, status=created.status)
     started = await jobs.submit(
@@ -373,8 +389,7 @@ def list_research_runs(
     try:
         with transaction(factory) as store:
             runs = store.list_runs(limit=limit, offset=offset)
-            notice = _fixture_notice(request)
-            statuses = [_status(store, run, notice) for run in runs]
+            statuses = [_status(store, run, _notice_for(run.provider_mode)) for run in runs]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     return ResearchRunList(runs=statuses, limit=limit, offset=offset)
@@ -391,7 +406,7 @@ def read_research_run(run_id: UUID, request: Request) -> ResearchRunStatus:
     try:
         with transaction(factory) as store:
             run = _require_run(store, run_id)
-            return _status(store, run, _fixture_notice(request))
+            return _status(store, run, _notice_for(run.provider_mode))
     except SQLAlchemyError as exc:
         raise _database_error() from exc
 
@@ -435,11 +450,12 @@ def list_companies(
     factory = _factory(request)
     try:
         with transaction(factory) as store:
-            _require_run(store, run_id)
+            run = _require_run(store, run_id)
             ranked = _ranked(store, run_id)
             page = ranked[offset : offset + limit]
-            notice = _fixture_notice(request)
-            companies = [_company_from_loaded(item, notice) for item in page]
+            companies = [
+                _company_from_loaded(item, run.provider_mode) for item in page
+            ]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     return CompanyPage(companies=companies, limit=limit, offset=offset)
@@ -455,12 +471,12 @@ def read_company(run_id: UUID, company_id: UUID, request: Request) -> CompanyRes
     factory = _factory(request)
     try:
         with transaction(factory) as store:
-            _require_run(store, run_id)
+            run = _require_run(store, run_id)
             matched = [item for item in _ranked(store, run_id) if item.company_id == company_id]
             if not matched:
                 found = None
             else:
-                found = _company_from_loaded(matched[0], _fixture_notice(request))
+                found = _company_from_loaded(matched[0], run.provider_mode)
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     if found is None:
@@ -485,7 +501,9 @@ def export_csv(run_id: UUID, request: Request) -> Response:
                     "csv export is available after the run completes",
                     run_id=run_id,
                 )
-            rows = [_csv_row(item, run_id) for item in _ranked(store, run_id)]
+            rows = [
+                _csv_row(item, run_id, run.provider_mode) for item in _ranked(store, run_id)
+            ]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     filename = f"research-run-{run_id}.csv"
@@ -609,6 +627,7 @@ def _insert_run(
     limits: BudgetLimits,
     key: str | None,
     digest: str,
+    provider_mode: ProviderModeName,
 ) -> tuple[ResearchRunRecord, bool]:
     """Insert a run. A matching idempotency collision returns the original row."""
     draft = NewResearchRun(
@@ -630,6 +649,7 @@ def _insert_run(
         idempotency_key=key,
         request_hash=digest if key is not None else None,
         progress_stage="queued",
+        provider_mode=provider_mode,
     )
     try:
         with transaction(factory) as store:
@@ -742,9 +762,25 @@ def _demo_mode(request: Request) -> bool:
     return isinstance(settings, Settings) and settings.demo_mode
 
 
-def _fixture_notice(request: Request) -> str:
+def _process_mode(request: Request) -> ProviderModeName:
+    registry = getattr(request.app.state, "providers", None)
+    mode = getattr(registry, "mode", None)
+    if mode == "demo":
+        return "demo"
+    if mode == "live":
+        return "live"
+    if mode == "fake":
+        return "fake"
     if _demo_mode(request):
+        return "demo"
+    return "fake"
+
+
+def _notice_for(mode: str) -> str:
+    if mode == "demo":
         return DEMO_FIXTURE_NOTICE
+    if mode == "live":
+        return LIVE_NOTICE
     return FIXTURE_NOTICE
 
 
@@ -752,7 +788,22 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
     counts = store.progress_counts(run.id)
     usage = {key: int(value) for key, value in run.usage.items()}
     discovered = usage.get("companies_discovered", counts["companies_researched"])
-    provider = {key: usage.get(key, 0) for key in ("search", "fetch", "procurement", "llm")}
+    tracked = (
+        "search",
+        "fetch",
+        "procurement",
+        "llm",
+        "llm_input_tokens",
+        "llm_output_tokens",
+        "search_reported_credits",
+        "search_failed",
+        "fetch_failed",
+        "llm_failed",
+        "procurement_failed",
+    )
+    provider = {key: usage[key] for key in tracked if key in usage}
+    for key in ("search", "fetch", "procurement", "llm"):
+        provider.setdefault(key, 0)
     return ResearchRunStatus(
         id=run.id,
         status=run.status,
@@ -764,7 +815,7 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
         industry_id=run.industry_id,
         industry_pack_version=run.industry_pack_version,
         industry_pack_hash=run.industry_pack_hash,
-        provider_mode="fake",
+        provider_mode=_stored_provider_mode(run.provider_mode),
         fixture_notice=notice,
         progress=ResearchProgress(
             stage=run.progress_stage,
@@ -843,7 +894,7 @@ def _order(items: list[_Loaded]) -> list[_Loaded]:
     )
 
 
-def _company_from_loaded(item: _Loaded, notice: str) -> CompanyResult:
+def _company_from_loaded(item: _Loaded, mode: str) -> CompanyResult:
     return CompanyResult(
         company_id=item.company_id,
         canonical_name=item.name,
@@ -860,12 +911,12 @@ def _company_from_loaded(item: _Loaded, notice: str) -> CompanyResult:
         evidence=item.evidence,
         buying_signals=item.signals,
         claims=item.claims,
-        provider_mode="fake",
-        fixture_notice=notice,
+        provider_mode=_stored_provider_mode(mode),
+        fixture_notice=_notice_for(mode),
     )
 
 
-def _csv_row(item: _Loaded, run_id: UUID) -> CsvCompany:
+def _csv_row(item: _Loaded, run_id: UUID, mode: str) -> CsvCompany:
     components = item.components
     commercial = components.get("commercial_fit")
     urls = [
@@ -892,8 +943,16 @@ def _csv_row(item: _Loaded, run_id: UUID) -> CsvCompany:
         top_signal=top,
         evidence_urls=" | ".join(urls),
         run_id=str(run_id),
-        provider_mode="fake",
+        provider_mode=_stored_provider_mode(mode),
     )
+
+
+def _stored_provider_mode(mode: str) -> ProviderModeName:
+    if mode == "demo":
+        return "demo"
+    if mode == "live":
+        return "live"
+    return "fake"
 
 
 def _reasons(explanation: str, qualification: str) -> list[str]:

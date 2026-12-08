@@ -8,7 +8,7 @@ import { PresenceBadge, QualificationBadge } from "@/components/badges";
 import { FixtureNotice, Shell } from "@/components/shell";
 import { getCompany } from "@/lib/api";
 import { claimLabel, componentRows, formatWhen, roleLabel } from "@/lib/labels";
-import type { Company } from "@/lib/types";
+import { modeLabel, type Company } from "@/lib/types";
 import { safeHttpUrl } from "@/lib/urls";
 
 export default function CompanyRoute() {
@@ -47,11 +47,8 @@ function CompanyPage() {
   const other =
     company?.claims.filter((claim) => claim.status !== "verified" && claim.status !== "inferred") ??
     [];
-  const demoMode =
-    company?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
-
   return (
-    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
+    <Shell modeLabel={modeLabel(company?.provider_mode)}>
       <div className="space-y-6">
         <Link href={`/runs/${params.id}`} className="text-sm text-[#0c6b58] hover:underline">
           Back to the run

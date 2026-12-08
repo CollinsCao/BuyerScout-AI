@@ -97,6 +97,8 @@ async def generate_targeting(
     llm: LlmProvider,
     *,
     timeout_seconds: float = 60,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"] = "fake_provider",
+    model_name: str | None = None,
 ) -> TargetingResult:
     """Validate one request and return a profile, an ICP, and a search plan."""
     _validate_against_pack(product, pack)
@@ -122,11 +124,11 @@ async def generate_targeting(
         user_message,
         timeout_seconds,
     )
-    profile = _profile(product, pack, interpreted)
-    icp = _icp(product, pack, profile, icp_payload)
+    profile = _profile(product, pack, interpreted, analysis_source, model_name)
+    icp = _icp(product, pack, profile, icp_payload, analysis_source, model_name)
     plan = _search_plan(pack, profile, icp, plan_payload)
     return TargetingResult(
-        analysis_source="fake_provider",
+        analysis_source=analysis_source,
         industry_id=pack.id,
         industry_pack_version=pack.version,
         industry_pack_hash=pack.content_hash,
@@ -223,6 +225,8 @@ def _profile(
     product: ProductInput,
     pack: IndustryPack,
     payload: _InterpretPayload,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
 ) -> ProductProfile:
     description = product.product_description
     category_id, category_knowledge = _category(payload.category_id, description, pack)
@@ -276,7 +280,7 @@ def _profile(
         use_cases=use_cases,
         assumptions=[note for note in payload.assumptions if _contains(description, note)],
         uncertainties=_unique(uncertainties),
-        provenance=_provenance(),
+        provenance=_provenance(analysis_source, model_name),
     )
 
 
@@ -313,6 +317,8 @@ def _icp(
     pack: IndustryPack,
     profile: ProductProfile,
     payload: _IcpPayload,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
 ) -> IdealCustomerProfile:
     if product.buyer_categories:
         roles = list(product.buyer_categories)
@@ -347,7 +353,7 @@ def _icp(
             if _contains(product.product_description, note)
         ],
         uncertainties=uncertainties,
-        provenance=_provenance(),
+        provenance=_provenance(analysis_source, model_name),
     )
 
 
@@ -481,13 +487,17 @@ def _unique(values: list[str]) -> list[str]:
     return result
 
 
-def _provenance() -> Provenance:
+def _provenance(
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
+) -> Provenance:
+    live = analysis_source == "live_provider"
     return Provenance(
-        extractor_kind="rule",
-        name="product-intelligence",
+        extractor_kind="llm" if live else "rule",
+        name="anthropic" if live else "product-intelligence",
         version="1",
-        model=None,
-        prompt_version=_PROMPT_VERSION,
+        model=model_name if live else None,
+        prompt_version="phase8-v1" if live else _PROMPT_VERSION,
         schema_version="1",
-        analysis_source="fake_provider",
+        analysis_source=analysis_source,
     )

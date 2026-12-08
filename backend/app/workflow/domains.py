@@ -1,7 +1,11 @@
 """Registrable domains from a vendored public-suffix snapshot.
 
 The snapshot is the publicsuffix.org list identified in the file header.
-Nothing in this module downloads a list. Reserved `.example` hosts are not
+Nothing in this module downloads a list. To update it, download
+https://publicsuffix.org/list/public_suffix_list.dat, replace
+app/workflow/public_suffix_list.dat, and change the version assertions in
+tests/test_domains.py to the new VERSION and COMMIT lines. Reserved `.example`
+hosts are not
 ICANN suffixes in that snapshot. The default rule keeps each of them distinct.
 A company without a registrable domain merges only with another domain-less
 company whose normalized name is exactly the same.

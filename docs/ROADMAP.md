@@ -1,7 +1,7 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 6 is merged. Phase 7 dashboard is implemented and awaiting review. Do not start Phase 8.
-Last updated: 2026-12-07.
+Status: Phase 8 live adapters are implemented and contract-tested. They are not live-verified. Do not start Phase 9.
+Last updated: 2026-12-08.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
@@ -122,7 +122,7 @@ Acceptance criteria:
 6. Browser verification covers the create, review, and export path on a desktop viewport.
 7. The offline demonstration uses the checked-in catalog when demo mode is explicit. Verified U.S. market presence is required for the qualified shortlist. A foreign headquarters remains eligible when that presence is verified. Unknown, missing, and contradicted presence stay visible with their scores and reasons.
 
-Implemented in [plans/phase-07-dashboard.md](plans/phase-07-dashboard.md). The quality gate passed. Phase 8 has not started.
+Implemented in [plans/phase-07-dashboard.md](plans/phase-07-dashboard.md). The quality gate passed.
 
 ## Phase 8 — Live providers
 
@@ -134,6 +134,8 @@ Acceptance criteria:
 4. One operator-run live smoke, when credentials are available, persists companies whose URLs came back from the providers and records usage against the run budgets.
 5. If credentials are not available, the phase records that blocker and does not substitute fabricated provider output.
 6. CI still has no provider credentials and still passes the offline suite.
+
+Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses. No paid call was made in that implementation, so none of them is live-verified. `python -m app.live_smoke` prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`.
 
 ## Phase 9 — Evaluation
 

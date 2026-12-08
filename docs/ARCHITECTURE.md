@@ -1,7 +1,7 @@
 # BuyerScout AI — Architecture
 
-Status: Phase 2 contracts added. Company discovery is not implemented.
-Last updated: 2026-12-02.
+Status: Phase 8 live adapters are implemented behind the existing ports. They are not live-verified.
+Last updated: 2026-12-08.
 Decision record: [adr/001-architecture.md](adr/001-architecture.md).
 
 This document is the single source for data contracts, score weights, budgets, and API shapes. Other documents point here instead of restating those tables.
@@ -446,11 +446,11 @@ Ports return typed objects or a typed provider error. They do not return raw SDK
 | `ProcurementProvider` | `search_opportunities(query, posted_from, posted_to, limit)` | SAM.gov for federal notices |
 | `LlmProvider` | `complete_structured(task, schema, messages, timeout)` | Anthropic when live; fixture fake in tests |
 
-The Phase 3 ports take a validated request object: `SearchRequest`, `FetchRequest`, and `ProcurementRequest`. Responses keep the provider name, a `provider_mode` of `fake` for every offline result, the source URL the provider returned, and the retrieval time. Adapters do not invent URLs or source metadata.
+The Phase 3 ports take a validated request object: `SearchRequest`, `FetchRequest`, and `ProcurementRequest`. Responses keep the provider name, `provider_mode` (`fake`, `demo`, or `live`), the source URL the provider returned, and the retrieval time. Adapters do not invent URLs or source metadata. A research run stores the mode that created it. Later reads use that stored value.
 
-`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. The accepted hop is copied into a frozen `ConnectionTarget` on `FetchRequest.connection`: original URL, scheme, hostname, port, and pinned IP addresses. Adapters do not follow redirects. A live transport added later must connect to one of those pinned addresses, keep the original hostname for the Host header and TLS server name, and obtain a new target for every redirect. This phase does not open that connection. The policy is not complete SSRF protection.
+`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. The accepted hop is copied into a frozen `ConnectionTarget` on `FetchRequest.connection`: original URL, scheme, hostname, port, and pinned IP addresses. Adapters do not follow redirects. The live direct fetcher connects to one pinned address, keeps the original hostname for the Host header and TLS server name, and the registry obtains a new target for every redirect. [adr/005-pinned-live-fetch.md](adr/005-pinned-live-fetch.md) records the httpcore pin. Firecrawl does not inherit that pin.
 
-Live adapter classes arrive in Phase 8. The composition root constructs them only when live mode is enabled and the required credentials are present. In Phase 3, live mode raises `live_providers_disabled` before any adapter factory runs. It does not fall back to a fake. The default composition root injects fakes when live mode is off.
+The composition root constructs live adapters only when live mode is enabled and `require_live_credentials` succeeds. Missing required credentials, an unknown model id, or live mode combined with demo mode raises `live_providers_disabled` before an adapter factory runs. It does not fall back to a fake. The default composition root injects fakes when live mode is off. Demo mode labels catalog responses `demo`.
 
 Capability details that still need vendor confirmation are listed in [DATA_SOURCES.md](DATA_SOURCES.md). Ports stay stable if a vendor path changes; the adapter owns the vendor schema.
 
@@ -603,8 +603,15 @@ Phase 1 reads:
 | `BUYERSCOUT_LIVE_MODE` | `false` |
 | `BUYERSCOUT_DEMO_MODE` | `false` |
 | `BUYERSCOUT_WEB_ORIGIN` | `http://127.0.0.1:3000` |
+| `BUYERSCOUT_TAVILY_API_KEY` | unset |
+| `BUYERSCOUT_ANTHROPIC_API_KEY` | unset |
+| `BUYERSCOUT_ANTHROPIC_MODEL` | unset |
+| `BUYERSCOUT_FIRECRAWL_ENABLED` | `false` |
+| `BUYERSCOUT_FIRECRAWL_API_KEY` | unset |
+| `BUYERSCOUT_SAM_GOV_ENABLED` | `false` |
+| `BUYERSCOUT_SAM_GOV_API_KEY` | unset |
 
-Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until the phase that reads them. Live mode remains false unless the operator sets it.
+Live mode remains false unless the operator sets it. Required live credentials are the Tavily key, the Anthropic key, and a model id from the documented allowlist. Firecrawl and SAM.gov are read only when their enable flags are true. Dollar cost stays unknown. Token counts and reported credits are stored only when the provider returns them.
 
 ## 18. Testing strategy
 

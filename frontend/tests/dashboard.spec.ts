@@ -13,7 +13,7 @@ test("reviews a fixture run and downloads the CSV", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Research a U.S. buyer shortlist" })).toBeVisible();
   await expect(page.getByText("Offline demonstration.")).toBeVisible();
-  await expect(page.getByText("Offline demo", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Offline demo", { exact: true })).toBeVisible();
   await expect(page.getByText("not real buyers")).toBeVisible();
   await expect(page.getByRole("heading", { name: /chat/i })).toHaveCount(0);
   await expect(page.getByPlaceholder(/ask|chat|message the agent/i)).toHaveCount(0);

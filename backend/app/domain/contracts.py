@@ -173,7 +173,7 @@ class Provenance(BaseModel):
     model: str | None = None
     prompt_version: str | None = None
     schema_version: str
-    analysis_source: Literal["fake_provider", "fixture"]
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"]
 
 
 class ProductProfile(BaseModel):
@@ -243,7 +243,7 @@ class TargetingResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    analysis_source: Literal["fake_provider", "fixture"]
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"]
     industry_id: str
     industry_pack_version: int
     industry_pack_hash: str

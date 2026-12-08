@@ -16,7 +16,7 @@ import {
 } from "@/lib/api";
 import { requestIdentity, sameRequestAttempt, type IdempotencyAttempt } from "@/lib/idempotency";
 import { formatWhen, roleLabel } from "@/lib/labels";
-import type { Industry, ResearchRun } from "@/lib/types";
+import { modeLabel, type Industry, type ProviderMode, type ResearchRun } from "@/lib/types";
 
 export default function HomePage() {
   const router = useRouter();
@@ -24,7 +24,7 @@ export default function HomePage() {
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [description, setDescription] = useState(SAMPLE_BRIEF);
   const [roles, setRoles] = useState<string[]>([...SAMPLE_ROLES]);
-  const [demoMode, setDemoMode] = useState(false);
+  const [processMode, setProcessMode] = useState<ProviderMode>("fake");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -37,7 +37,9 @@ export default function HomePage() {
       .then(([packs, recent]) => {
         if (cancelled) return;
         setIndustry(packs.industries[0] ?? null);
-        setDemoMode(packs.demo_mode === true);
+        setProcessMode(
+          packs.provider_mode ?? (packs.demo_mode === true ? "demo" : "fake"),
+        );
         setRuns(recent.runs);
       })
       .catch((caught: unknown) => {
@@ -88,7 +90,7 @@ export default function HomePage() {
   }
 
   return (
-    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
+    <Shell modeLabel={modeLabel(processMode)}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -107,9 +109,11 @@ export default function HomePage() {
         </div>
         <FixtureNotice
           text={
-            demoMode
+            processMode === "demo"
               ? "Offline demonstration. The sample brief loads the checked-in catalog. These companies are not real buyers."
-              : "Live discovery is off. The offline demonstration catalog is not loaded. Results are not live-discovered buyers."
+              : processMode === "live"
+                ? "Live discovery is on for new runs. Earlier runs keep the mode stored with them."
+                : "Live discovery is off. The offline demonstration catalog is not loaded. Results are not live-discovered buyers."
           }
         />
         {error ? (
@@ -139,7 +143,7 @@ export default function HomePage() {
               />
               <p className="mt-1 text-xs text-[#5c6b78]">
                 20 to 5,000 characters.
-                {demoMode
+                {processMode === "demo"
                   ? " The sample brief loads the offline catalog."
                   : " Demo mode is off, so this request does not load the offline catalog."}
               </p>
@@ -178,7 +182,13 @@ export default function HomePage() {
               <Button type="submit" disabled={submitting || description.trim().length < 20}>
                 {submitting ? "Starting research…" : "Start research"}
               </Button>
-              <p className="text-xs text-[#5c6b78]">Live providers stay off.</p>
+              <p className="text-xs text-[#5c6b78]">
+                {processMode === "live"
+                  ? "Live discovery uses server credentials. Dollar cost stays unknown."
+                  : processMode === "demo"
+                    ? "Checked-in fixtures only."
+                    : "Live providers stay off."}
+              </p>
             </div>
           </form>
           <section className="rounded-lg border border-[#d7dee6] bg-white">
@@ -205,7 +215,10 @@ export default function HomePage() {
                         </span>
                         <span className="text-xs text-[#5c6b78]">{formatWhen(run.created_at)}</span>
                       </span>
-                      <StatusBadge status={run.status} />
+                      <span className="flex items-center gap-2">
+                        <span className="text-xs text-[#5c6b78]">{modeLabel(run.provider_mode)}</span>
+                        <StatusBadge status={run.status} />
+                      </span>
                     </Link>
                   </li>
                 ))}

@@ -82,6 +82,7 @@ class NewResearchRun(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=200)
     request_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     progress_stage: str | None = Field(default=None, max_length=40)
+    provider_mode: Literal["fake", "demo", "live"] = "fake"
 
     @field_validator("budgets", "usage")
     @classmethod

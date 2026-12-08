@@ -42,17 +42,24 @@ from app.persistence.records import (
 )
 from app.persistence.store import ResearchStore
 from app.persistence.store import transaction as open_transaction
-from app.providers.contracts import SearchRequest, SearchResult
+from app.providers.contracts import (
+    ProcurementNotice,
+    ProcurementRequest,
+    SearchRequest,
+    SearchResult,
+)
 from app.providers.errors import ProviderError
 from app.providers.llm import LlmMessage, StructuredCompletion
 from app.providers.registry import ProviderRun
-from app.workflow.domains import company_key, host_of, registrable_domain
+from app.workflow.domains import company_key, host_of, normalized_name, registrable_domain
 from app.workflow.extraction import (
     CandidateExtraction,
     CompanyExtraction,
+    SignalFact,
     facts_are_supported,
     provider_urls,
 )
+from app.workflow.live_facts import supporting_text, verify_live_extraction
 from app.workflow.scoring import (
     CompanyScore,
     CompanyScoreInput,
@@ -120,6 +127,7 @@ class _Page:
     retrieved_at: datetime
     http_status: int
     provider: str
+    source_type: Literal["page_extract", "procurement_notice"] = "page_extract"
     evidence_id: UUID | None = None
 
 
@@ -179,11 +187,16 @@ class _Workflow:
         self._report("planning")
         try:
             timeout = _bounded_timeout(self.run, self.run.request_policy.llm_timeout_seconds)
+            source: Literal["fake_provider", "live_provider"] = (
+                "live_provider" if self.run.mode == "live" else "fake_provider"
+            )
             targeting = await generate_targeting(
                 self.product,
                 self.pack,
                 _BudgetedLlm(self.run, timeout),
                 timeout_seconds=timeout,
+                analysis_source=source,
+                model_name=self.run.model_name,
             )
         except ProviderError as exc:
             return self._fail(exc)
@@ -371,7 +384,7 @@ class _Workflow:
             if company.facts is not None or not company.pages:
                 continue
             merged = CompanyExtraction()
-            for page_text in company.page_texts:
+            for index, page_text in enumerate(company.page_texts):
                 try:
                     timeout = _bounded_timeout(
                         self.run,
@@ -390,10 +403,14 @@ class _Workflow:
                     )
                 except ProviderError as exc:
                     return self._fail(exc)
-                parsed = facts_are_supported(
-                    CompanyExtraction.model_validate(completion.payload),
-                    page_text,
-                )
+                raw = CompanyExtraction.model_validate(completion.payload)
+                if self.run.mode == "live":
+                    parsed = verify_live_extraction(raw, page_text)
+                    support = supporting_text(parsed)
+                    if support and index < len(company.pages):
+                        company.pages[index].excerpt = support[:1000]
+                else:
+                    parsed = facts_are_supported(raw, page_text)
                 merged = _merge_facts(merged, parsed)
             company.facts = merged
             company.page_texts.clear()
@@ -455,7 +472,34 @@ class _Workflow:
         return {}
 
     async def extract_signals(self, state: ResearchState) -> ResearchState:
-        """Signals were extracted with the page. This node keeps the labeled ones."""
+        """Keep page signals. Live SAM.gov notices attach only when identity matches."""
+        if state.get("stop_reason") or not self.run.procurement_enabled:
+            return {}
+        if self.executed_queries:
+            query = self.executed_queries[0]
+        else:
+            query = self.product.product_description
+        try:
+            timeout = _bounded_timeout(self.run, self.run.request_policy.read_timeout_seconds)
+            response = await self.run.search_opportunities(
+                ProcurementRequest(
+                    query=query[:300],
+                    limit=min(5, self.run.budget.limits.max_results_per_query),
+                    timeout_seconds=timeout,
+                    run_id=self.run.run_id,
+                )
+            )
+        except ProviderError as exc:
+            if exc.code == "budget_exhausted":
+                return self._fail(exc)
+            self._note(self.errors, f"{exc.code}: procurement")
+            return {}
+        for notice in response.notices:
+            company = _matching_company(self.companies, notice)
+            if company is None:
+                self._note(self.discarded, f"unmatched procurement notice {notice.notice_id}")
+                continue
+            _attach_notice(company, notice)
         return {}
 
     async def score_companies(self, state: ResearchState) -> ResearchState:
@@ -537,10 +581,16 @@ class _Workflow:
             snippet_evidence = None
             if company.snippets:
                 snippet_evidence = store.add_evidence(
-                    _snippet_evidence(company, self.run_id, self.now, self.pack.freshness_policy.id)
+                    _snippet_evidence(
+                        company,
+                        self.run_id,
+                        self.now,
+                        self.pack.freshness_policy.id,
+                        "tavily" if self.run.mode == "live" else "fake_search",
+                    )
                 )
             page_ids = [page.evidence_id for page in company.pages if page.evidence_id]
-            provenance = _provenance()
+            provenance = _claim_provenance(self.run.mode, self.run.model_name)
             for claim in company.claims:
                 evidence_ids: list[UUID] = []
                 if claim.page_index is not None and claim.status == "verified":
@@ -632,6 +682,14 @@ class _Workflow:
         usage["companies_discovered"] = len(self.companies)
         usage["companies_researched"] = _persisted_count(self.companies)
         usage["qualified_companies"] = self.qualified_count
+        for operation, count in self.run.budget.failed.items():
+            if count:
+                usage[f"{operation}_failed"] = count
+        if self.run.tokens_known:
+            usage["llm_input_tokens"] = self.run.input_tokens
+            usage["llm_output_tokens"] = self.run.output_tokens
+        if "search" in self.run.reported_units:
+            usage["search_reported_credits"] = self.run.reported_units["search"]
         return usage
 
     def _report(self, stage: str) -> None:
@@ -692,8 +750,9 @@ async def run_research(
                     industry_id=pack.id,
                     industry_pack_version=pack.version,
                     industry_pack_hash=pack.content_hash,
-                    status="running",
-                    input_payload={
+                status="running",
+                provider_mode=_stored_mode(run.mode),
+                input_payload={
                         "industry_id": product.industry_id,
                         "product_description": product.product_description[:500],
                         "buyer_categories": ",".join(product.buyer_categories),
@@ -882,7 +941,7 @@ def _score_input(
 ) -> CompanyScoreInput:
     evidence = [
         ScoreEvidence(
-            source_type="page_extract",
+            source_type=page.source_type,
             registrable_domain=company.domain or "",
             content_hash=page.content_hash,
             retrieved_at_present=True,
@@ -940,7 +999,7 @@ def _page_evidence(company: _Company, page: _Page, run_id: UUID, freshness: str)
         run_id=run_id,
         url=page.url,
         registrable_domain=domain,
-        source_type="page_extract",
+        source_type=page.source_type,
         retrieved_at=page.retrieved_at,
         expires_at=None,
         freshness_policy=freshness,
@@ -957,6 +1016,7 @@ def _snippet_evidence(
     run_id: UUID,
     now: datetime,
     freshness: str,
+    provider: str,
 ) -> NewEvidence:
     url = company.urls[0]
     host = host_of(url) or ""
@@ -971,7 +1031,7 @@ def _snippet_evidence(
         expires_at=None,
         freshness_policy=freshness,
         excerpt=company.snippets[0][:1000],
-        provider="fake_search",
+        provider=provider,
     )
 
 
@@ -984,12 +1044,69 @@ def _alternative_domains(company: _Company) -> list[str]:
     return hosts
 
 
-def _provenance() -> ProvenanceRecord:
+def _claim_provenance(mode: str, model_name: str | None) -> ProvenanceRecord:
+    if mode == "live":
+        return ProvenanceRecord(
+            extractor_kind="llm",
+            name="anthropic",
+            version="1",
+            model=model_name,
+            prompt_version="phase8-v1",
+            schema_version="1",
+        )
     return ProvenanceRecord(
         extractor_kind="llm",
         name="fake_llm",
         version="1",
         schema_version="1",
+    )
+
+
+def _stored_mode(mode: str) -> Literal["fake", "demo", "live"]:
+    if mode == "demo":
+        return "demo"
+    if mode == "live":
+        return "live"
+    return "fake"
+
+
+def _matching_company(companies: list[_Company], notice: ProcurementNotice) -> _Company | None:
+    awardee = notice.source_metadata.get("awardee", "")
+    haystack = f"{notice.title}\n{notice.excerpt}\n{notice.url}\n{awardee}".casefold()
+    for company in companies:
+        if company.domain and company.domain.casefold() in haystack:
+            return company
+        folded = normalized_name(company.name)
+        if len(folded) >= 8 and folded in haystack:
+            return company
+    return None
+
+
+def _attach_notice(company: _Company, notice: ProcurementNotice) -> None:
+    company.pages.append(
+        _Page(
+            url=notice.url,
+            excerpt=notice.excerpt[:1000],
+            content_hash=hashlib.sha256(notice.excerpt.encode()).hexdigest(),
+            retrieved_at=notice.retrieved_at,
+            http_status=200,
+            provider=notice.provider,
+            source_type="procurement_notice",
+        )
+    )
+    if notice.posted_at is None:
+        return
+    if company.facts is None:
+        company.facts = CompanyExtraction()
+    open_now = notice.source_metadata.get("currently_open") == "true"
+    summary = notice.excerpt if open_now else f"Not currently open. {notice.excerpt}"
+    company.facts.signals.append(
+        SignalFact(
+            directness="direct" if open_now else "indirect",
+            signal_type="procurement_opportunity",
+            source_date=notice.posted_at.isoformat(),
+            summary=summary[:1000],
+        )
     )
 
 

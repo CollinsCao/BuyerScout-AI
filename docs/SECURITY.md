@@ -43,9 +43,13 @@ Response bodies are capped at 1,000,000 bytes. URLs longer than 2,048 characters
 
 Phase 3 checks the URL before a fake fetch adapter is called. The check covers the scheme, embedded credentials, malformed hosts, decimal, octal, and hexadecimal IPv4 literals, IPv4-mapped and compatible IPv6 forms, NAT64 prefixes, loopback, private, shared (including carrier-grade NAT), link-local, multicast, reserved, and other non-global addresses, metadata hostnames, and the denylist. Every redirect is checked again. Python 3.12 does not mark `100.64.0.0/10` as private, so the policy blocks that network explicitly and also requires a global unicast address.
 
-Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses. This phase does not open the connection, so it does not by itself stop a DNS rebinding window between check and connect. Passing the pin to the adapter does not close that window.
+Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses.
 
-A future live transport must bind the check to the socket:
+The live direct fetcher binds that pin to the socket. httpcore 1.0.9 accepts `network_backend` on `AsyncConnectionPool`. The custom backend ignores the hostname argument and dials the first pinned address. The HTTP Host header and TLS server name stay on the original hostname. TLS verification stays on. Redirects are not followed by the adapter. The registry validates and pins every next hop. Retries resolve DNS again. If this httpcore build has no `network_backend` parameter, direct fetch fails closed. [adr/005-pinned-live-fetch.md](adr/005-pinned-live-fetch.md) records that choice.
+
+The direct fetcher also reads `robots.txt` on the same pin before the page. A disallow, a robots redirect, or an authorization failure blocks the page and does not fall through to Firecrawl. Firecrawl fetches on its own network, so the local pin does not constrain it. That path stays off unless `BUYERSCOUT_FIRECRAWL_ENABLED` is set, and a response without a matching source URL and a final URL is rejected.
+
+A live transport must keep these rules:
 
 1. Call the policy immediately before each connection.
 2. Connect to one pinned address. Do not resolve the hostname again for that attempt.

@@ -10,7 +10,7 @@ import { FixtureNotice, Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { canExport, cancelRun, exportUrl, getRun, isTerminal, listCompanies } from "@/lib/api";
 import { stageLabel, stopReasonLabel } from "@/lib/labels";
-import type { Company, ResearchRun } from "@/lib/types";
+import { modeLabel, type Company, type ResearchRun } from "@/lib/types";
 
 export default function RunRoute() {
   return (
@@ -167,11 +167,8 @@ function RunPage() {
   const researched = progress?.companies_researched ?? 0;
   const qualifiedTotal = progress?.qualified_companies ?? 0;
   const heldTotal = Math.max(researched - qualifiedTotal, 0);
-  const demoMode =
-    run?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
-
   return (
-    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
+    <Shell modeLabel={modeLabel(run?.provider_mode)}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -209,6 +206,22 @@ function RunPage() {
           <Metric label="Companies researched" value={String(researched)} />
           <Metric label="Qualified" value={String(qualifiedTotal)} />
         </section>
+        {run?.error_code ? (
+          <p className="text-sm text-[#8d2b2b]">Run error: {run.error_code}</p>
+        ) : null}
+        {progress ? (
+          <p className="text-xs text-[#5c6b78]">
+            Usage search {progress.provider_usage.search ?? 0}, fetch{" "}
+            {progress.provider_usage.fetch ?? 0}, llm {progress.provider_usage.llm ?? 0}
+            {progress.provider_usage.llm_input_tokens !== undefined
+              ? `, input tokens ${progress.provider_usage.llm_input_tokens}`
+              : ""}
+            {progress.provider_usage.search_reported_credits !== undefined
+              ? `, search credits ${progress.provider_usage.search_reported_credits}`
+              : ""}
+            . Dollar cost is not estimated.
+          </p>
+        ) : null}
         {run && isTerminal(run.status) && researched > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-[#5c6b78]">

@@ -20,7 +20,7 @@ export type ResearchRun = {
   industry_id: string;
   industry_pack_version: number;
   industry_pack_hash: string;
-  provider_mode: "fake";
+  provider_mode: ProviderMode;
   fixture_notice: string;
   progress: ResearchProgress;
 };
@@ -61,9 +61,17 @@ export type Company = {
   evidence: Evidence[];
   buying_signals: BuyingSignal[];
   claims: Claim[];
-  provider_mode: "fake";
+  provider_mode: ProviderMode;
   fixture_notice: string;
 };
+
+export type ProviderMode = "fake" | "demo" | "live";
+
+export function modeLabel(mode: ProviderMode | undefined): string {
+  if (mode === "demo") return "Offline demo";
+  if (mode === "live") return "Live discovery";
+  return "Not live discovery";
+}
 
 export type Industry = {
   id: string;

@@ -573,6 +573,7 @@ def _run_record(row: ResearchRunRow) -> ResearchRunRecord:
             "idempotency_key": row.idempotency_key,
             "request_hash": row.request_hash,
             "progress_stage": row.progress_stage,
+            "provider_mode": row.provider_mode,
             "created_at": row.created_at,
             "started_at": row.started_at,
             "finished_at": row.finished_at,

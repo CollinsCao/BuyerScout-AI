@@ -4,11 +4,11 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 7, the local dashboard, has passed its quality gate. Do not start Phase 8, and do not enable live providers, until the user explicitly approves that work.
+Phase 8, live providers, is implemented and contract-tested. Do not start Phase 9. Do not turn live mode on, and do not call Tavily, Firecrawl, SAM.gov, or Anthropic, unless the user explicitly asks for a live run.
 
-The checked-in offline catalog is served only when `BUYERSCOUT_DEMO_MODE` is true. Ordinary fake mode can return an empty result. Live mode stays off.
+The checked-in offline catalog is served only when `BUYERSCOUT_DEMO_MODE` is true. Ordinary fake mode can return an empty result. Live mode stays off unless `BUYERSCOUT_LIVE_MODE` is true and the required credentials are present. Live mode and demo mode cannot be combined. A missing credential fails closed. It does not fall back to fixtures.
 
-Follow [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md). Verified U.S. market presence is a qualification gate, decided in [docs/adr/004-us-market-presence-qualification.md](docs/adr/004-us-market-presence-qualification.md). Weights and the qualification threshold stay in the industry pack.
+Follow [docs/plans/phase-08-live-providers.md](docs/plans/phase-08-live-providers.md). The first industry is `home_appliances`, decided in [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md). Identity, freshness, and scoring configuration remain in [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md). Verified U.S. market presence is a qualification gate, decided in [docs/adr/004-us-market-presence-qualification.md](docs/adr/004-us-market-presence-qualification.md). Weights and the qualification threshold stay in the industry pack.
 
 ## Read before changing the project
 

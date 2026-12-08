@@ -26,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 _RUN_STATUS = (
     "status IN ('queued', 'running', 'completed', 'completed_partial', 'failed', 'cancelled')"
 )
+_PROVIDER_MODE = "provider_mode IN ('fake', 'demo', 'live')"
 _PRESENCE = "us_presence IS NULL OR us_presence IN ('verified', 'not_found', 'contradicted')"
 _SOURCE = "source_type IN ('search_snippet', 'page_extract', 'procurement_notice')"
 _CLAIM_TYPE = (
@@ -54,6 +55,7 @@ class ResearchRunRow(Base):
     __tablename__ = "research_runs"
     __table_args__ = (
         CheckConstraint(_RUN_STATUS, name="ck_research_runs_status"),
+        CheckConstraint(_PROVIDER_MODE, name="ck_research_runs_provider_mode"),
         UniqueConstraint("idempotency_key", name="uq_research_runs_idempotency_key"),
     )
 
@@ -70,6 +72,7 @@ class ResearchRunRow(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(200))
     request_hash: Mapped[str | None] = mapped_column(String(64))
     progress_stage: Mapped[str | None] = mapped_column(String(40))
+    provider_mode: Mapped[str] = mapped_column(String(16), default="fake")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
