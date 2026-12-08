@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. It uses fake providers. Live discovery is not implemented.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. Phase 7 adds a local dashboard for that API. It uses fake providers and a checked-in offline catalog. Live discovery is not implemented. Qualification requires verified U.S. market presence. A company headquartered outside the United States remains eligible when that presence is verified.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 6 research API and CSV export on `feat/phase-06-research-api-export` |
+| Phase | 7 local dashboard on `feat/phase-07-dashboard`, awaiting review |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -51,15 +51,17 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/adr/001-architecture.md](docs/adr/001-architecture.md) | Modular monolith decision |
 | [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md) | Identity, freshness, and configurable scoring |
 | [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md) | First industry and Phase 2 scope |
+| [docs/adr/004-us-market-presence-qualification.md](docs/adr/004-us-market-presence-qualification.md) | Verified U.S. market presence gate |
 | [docs/plans/phase-01-foundation.md](docs/plans/phase-01-foundation.md) | Phase 1 implementation plan |
 | [docs/plans/phase-02-product-intelligence.md](docs/plans/phase-02-product-intelligence.md) | Phase 2 implementation plan |
 | [docs/plans/phase-03-provider-ports.md](docs/plans/phase-03-provider-ports.md) | Phase 3 implementation plan |
+| [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md) | Phase 7 implementation plan |
 
 ## Architecture in brief
 
 BuyerScout AI is a modular monolith. One FastAPI application hosts the HTTP API, one LangGraph workflow, provider adapters, and PostgreSQL persistence. Deterministic code handles validation, filtering, deduplication, scoring, and business rules. The LLM is used only for language understanding and structured extraction. Redis, Celery, pgvector, and AWS are deferred until a later decision record shows they are necessary.
 
-The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision records are [docs/adr/001-architecture.md](docs/adr/001-architecture.md), [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md), and [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md).
+The canonical design is [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The decision records are [docs/adr/001-architecture.md](docs/adr/001-architecture.md), [docs/adr/002-identity-and-scoring.md](docs/adr/002-identity-and-scoring.md), [docs/adr/003-home-appliances-and-phase-2.md](docs/adr/003-home-appliances-and-phase-2.md), and [docs/adr/004-us-market-presence-qualification.md](docs/adr/004-us-market-presence-qualification.md).
 
 ## Run the Phase 1 checks
 
@@ -188,7 +190,7 @@ The eight skipped tests in that table are the PostgreSQL integration tests from 
 
 The task manager is in-process. It does not resume a run after a restart. Startup marks leftover `queued` and `running` rows `failed` with `process_interrupted`.
 
-Publish the API on `127.0.0.1` only. This phase does not add a dashboard or live providers.
+Publish the API on `127.0.0.1` only. Phase 6 does not add live providers. The dashboard arrived in Phase 7.
 
 From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
 
@@ -207,6 +209,49 @@ From `backend/` on 2026-12-06, Python 3.12.16 and uv 0.13.10:
 | Golden fixture | 0.0163 seconds, under the 5-second bound |
 
 The 22 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. The container smoke used a separate Postgres on `127.0.0.1:54335` and published the API on `127.0.0.1:8000`. Those containers were removed after the check. Fixture companies are not real buyers, and the golden timing is not field latency.
+
+## Phase 7 dashboard
+
+The dashboard is a local Next.js app in `frontend/`. It submits a research run, shows the qualified shortlist separately from companies that failed a gate, opens the score, claims, evidence, and buying signals, and downloads the CSV. There is no chat surface.
+
+Verified U.S. market presence is required for the shortlist. In the offline catalog, Rheinwerk Kitchen Supply's source text says it is headquartered in Germany, and it stays qualified because its U.S. distribution is verified. The company page shows that source text. It does not infer a headquarters fact from the word. Overseas Appliance Trading, Contested Supply Co, and Atlas Trade Desk stay off the shortlist with their scores and reasons. Summit Appliance Manufacturing stays rejected as competitor-only. These companies come from the checked-in catalog only when demo mode is on. They are not real buyers.
+
+Start PostgreSQL, then from `backend/`:
+
+```text
+UV_PROJECT_ENVIRONMENT=venv uv run alembic upgrade head
+BUYERSCOUT_DEMO_MODE=true UV_PROJECT_ENVIRONMENT=venv uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+From `frontend/`:
+
+```text
+npm ci
+npm run build
+npm run start -- --hostname 127.0.0.1 --port 3000
+```
+
+Keep `BUYERSCOUT_LIVE_MODE` false. `BUYERSCOUT_DEMO_MODE` defaults to false, which leaves ordinary fake search empty. Set it to true for the checked-in catalog. The API origin baked into the dashboard defaults to `http://127.0.0.1:8000`. `BUYERSCOUT_WEB_ORIGIN` defaults to `http://127.0.0.1:3000`.
+
+Screenshots from the desktop run are in [docs/images/phase-07/](docs/images/phase-07/).
+
+From this session on 2026-12-07, Python 3.12.16 and uv 0.13.10. PostgreSQL was `postgres:16` on `127.0.0.1:54334`, database `buyerscout_test`.
+
+| Check | Result |
+| --- | --- |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 38 source files |
+| `uv run pytest` with `buyerscout_test` | 221 passed in 4.29s |
+| `uv run pytest` without a test database | 198 passed, 23 skipped in 1.43s |
+| `npm run lint` | Passed |
+| `npm run typecheck` | Passed |
+| `npm run build` | Next.js 16.5.1 compiled successfully |
+| `npx playwright test` | 1 passed in 4.7s, desktop Chrome at 1440×900 |
+| `git diff --check` | No whitespace errors |
+
+The 23 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. Playwright used port 3017 because port 3000 was already taken on this machine. CI uses port 3000. The Playwright timing is a fixture-path check. It is not field latency. Fixture companies are not real buyers.
+
+The quality gate on 2026-12-08, still on Python 3.12.16, uv 0.13.10, and the same `buyerscout_test` database on `127.0.0.1:54334`, recorded `uv run ruff check .` clean, mypy success for 38 files, 226 pytest passes in 6.27s with the database, 202 passes and 24 skips in 1.38s without it, and the golden fixture at 0.0289 seconds. Frontend lint, typecheck, and the Next.js 16.5.1 production build passed. Playwright passed 11 tests in 9.5s on desktop Chrome at 1440×900, using port 3018 because port 3000 was taken. `git diff --check` was clean. `docker compose config --quiet` parsed, and `docker build -f backend/Dockerfile -t buyerscout-phase7-gate:local .` completed. The image answered health 200 and ready 200 with `demo_mode` false, published only on `127.0.0.1:8001`. The smoke container was removed after the check.
 
 ## How to work in this repository
 

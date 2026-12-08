@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -53,6 +54,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("application stopped")
 
 
+def _web_origins(origin: str) -> list[str]:
+    """Allow the configured dashboard origin and its loopback alias."""
+    origins = [origin]
+    if "127.0.0.1" in origin:
+        origins.append(origin.replace("127.0.0.1", "localhost"))
+    elif "localhost" in origin:
+        origins.append(origin.replace("localhost", "127.0.0.1"))
+    return origins
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the API with explicit settings and JSON logging."""
     resolved = settings if settings is not None else load_settings()
@@ -83,6 +94,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.engine = engine
         application.state.session_factory = build_session_factory(engine)
     application.state.jobs = ResearchJobs(resolved.max_concurrent_runs)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=_web_origins(resolved.web_origin),
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "Idempotency-Key"],
+    )
     application.include_router(router)
     application.include_router(targeting_router)
     application.include_router(research_router)

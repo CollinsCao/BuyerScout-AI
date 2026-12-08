@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.csv_export import CsvCompany, render_csv
 from app.api.jobs import ResearchJobs
+from app.core.config import Settings
 from app.domain.contracts import (
     IDENTIFIER,
     GeographicConstraint,
@@ -36,8 +37,12 @@ from app.workflow.scoring import rank_companies
 logger = logging.getLogger("buyerscout.research")
 router = APIRouter()
 FIXTURE_NOTICE = (
-    "provider_mode is fake. Companies in this response come from offline fixtures "
-    "and are not real buyers."
+    "provider_mode is fake. Live discovery is off and the offline demonstration "
+    "catalog is not loaded. Companies in this response are not real buyers."
+)
+DEMO_FIXTURE_NOTICE = (
+    "provider_mode is fake. This shortlist is the offline demonstration catalog. "
+    "These companies are checked-in fixtures and are not real buyers."
 )
 _TERMINAL = {"completed", "completed_partial", "failed", "cancelled"}
 _EXPORTABLE = {"completed", "completed_partial"}
@@ -193,12 +198,13 @@ class ResearchRunList(BaseModel):
 
 
 class EvidenceView(BaseModel):
-    """A source URL and the time it was retrieved."""
+    """A source URL, the stored excerpt, and the time it was retrieved."""
 
     model_config = ConfigDict(extra="forbid")
 
     url: str
     source_type: str
+    excerpt: str
     retrieved_at: datetime
 
 
@@ -231,6 +237,8 @@ class CompanyResult(BaseModel):
     company_id: UUID
     canonical_name: str
     canonical_domain: str | None
+    us_presence: str | None
+    geographies: list[str]
     buyer_roles: list[str]
     qualification: str
     score_earned: int
@@ -273,6 +281,7 @@ class IndustryList(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     industries: list[IndustrySummary]
+    demo_mode: bool
 
 
 _ERRORS: dict[int | str, dict[str, Any]] = {
@@ -288,7 +297,10 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
 def list_industries(request: Request) -> IndustryList:
     """List the industry packs loaded for this process."""
     packs: dict[str, IndustryPack] = request.app.state.industry_packs
-    return IndustryList(industries=[_industry_summary(pack) for pack in packs.values()])
+    return IndustryList(
+        industries=[_industry_summary(pack) for pack in packs.values()],
+        demo_mode=_demo_mode(request),
+    )
 
 
 @router.get(
@@ -361,7 +373,8 @@ def list_research_runs(
     try:
         with transaction(factory) as store:
             runs = store.list_runs(limit=limit, offset=offset)
-            statuses = [_status(store, run) for run in runs]
+            notice = _fixture_notice(request)
+            statuses = [_status(store, run, notice) for run in runs]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     return ResearchRunList(runs=statuses, limit=limit, offset=offset)
@@ -378,7 +391,7 @@ def read_research_run(run_id: UUID, request: Request) -> ResearchRunStatus:
     try:
         with transaction(factory) as store:
             run = _require_run(store, run_id)
-            return _status(store, run)
+            return _status(store, run, _fixture_notice(request))
     except SQLAlchemyError as exc:
         raise _database_error() from exc
 
@@ -425,7 +438,8 @@ def list_companies(
             _require_run(store, run_id)
             ranked = _ranked(store, run_id)
             page = ranked[offset : offset + limit]
-            companies = [_company_from_loaded(item) for item in page]
+            notice = _fixture_notice(request)
+            companies = [_company_from_loaded(item, notice) for item in page]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     return CompanyPage(companies=companies, limit=limit, offset=offset)
@@ -446,7 +460,7 @@ def read_company(run_id: UUID, company_id: UUID, request: Request) -> CompanyRes
             if not matched:
                 found = None
             else:
-                found = _company_from_loaded(matched[0])
+                found = _company_from_loaded(matched[0], _fixture_notice(request))
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     if found is None:
@@ -723,7 +737,18 @@ def _require_run(store: ResearchStore, run_id: UUID) -> ResearchRunRecord:
     return run
 
 
-def _status(store: ResearchStore, run: ResearchRunRecord) -> ResearchRunStatus:
+def _demo_mode(request: Request) -> bool:
+    settings = request.app.state.settings
+    return isinstance(settings, Settings) and settings.demo_mode
+
+
+def _fixture_notice(request: Request) -> str:
+    if _demo_mode(request):
+        return DEMO_FIXTURE_NOTICE
+    return FIXTURE_NOTICE
+
+
+def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> ResearchRunStatus:
     counts = store.progress_counts(run.id)
     usage = {key: int(value) for key, value in run.usage.items()}
     discovered = usage.get("companies_discovered", counts["companies_researched"])
@@ -740,7 +765,7 @@ def _status(store: ResearchStore, run: ResearchRunRecord) -> ResearchRunStatus:
         industry_pack_version=run.industry_pack_version,
         industry_pack_hash=run.industry_pack_hash,
         provider_mode="fake",
-        fixture_notice=FIXTURE_NOTICE,
+        fixture_notice=notice,
         progress=ResearchProgress(
             stage=run.progress_stage,
             queries_executed=counts["queries_executed"],
@@ -764,7 +789,12 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
             role.role for role in store.list_roles(run_id=run_id, company_id=item.company_id)
         ]
         evidence = [
-            EvidenceView(url=row.url, source_type=row.source_type, retrieved_at=row.retrieved_at)
+            EvidenceView(
+                url=row.url,
+                source_type=row.source_type,
+                excerpt=row.excerpt,
+                retrieved_at=row.retrieved_at,
+            )
             for row in store.list_evidence(run_id=run_id, company_id=item.company_id)
         ]
         signals = [
@@ -813,11 +843,13 @@ def _order(items: list[_Loaded]) -> list[_Loaded]:
     )
 
 
-def _company_from_loaded(item: _Loaded) -> CompanyResult:
+def _company_from_loaded(item: _Loaded, notice: str) -> CompanyResult:
     return CompanyResult(
         company_id=item.company_id,
         canonical_name=item.name,
         canonical_domain=item.domain,
+        us_presence=item.us_presence,
+        geographies=item.geographies,
         buyer_roles=item.roles,
         qualification=item.qualification,
         score_earned=item.earned,
@@ -829,7 +861,7 @@ def _company_from_loaded(item: _Loaded) -> CompanyResult:
         buying_signals=item.signals,
         claims=item.claims,
         provider_mode="fake",
-        fixture_notice=FIXTURE_NOTICE,
+        fixture_notice=notice,
     )
 
 

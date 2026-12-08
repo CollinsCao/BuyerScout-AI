@@ -33,7 +33,7 @@ A company without a registrable domain merges only with another domain-less comp
 
 The 600-second deadline is cooperative. A provider call that has already started is not preempted. Cancellation is an asyncio cancellation. It does not kill a thread, and it does not refund a provider attempt that already started.
 
-Missing, `not_found`, and contradicted U.S. presence all score zero. Missing presence is not a qualification gate. `DATA_SOURCES.md` says a company needs evidenced U.S. presence. The architecture gates do not. This review does not add that gate. Making U.S. presence mandatory needs a product decision.
+Missing, `not_found`, and contradicted U.S. presence all score zero. At the Phase 5 review, missing presence was not a qualification gate. Phase 7 later made verified U.S. market presence mandatory. That decision is [ADR 004](../adr/004-us-market-presence-qualification.md). The sentences in this section describe the Phase 5 review.
 
 Fixture extraction stays separate from a future live model. A negated phrase does not become a positive verified claim. There is no live LLM in this phase.
 

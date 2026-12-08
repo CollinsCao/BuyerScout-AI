@@ -1,11 +1,11 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 5 is merged. Phase 6 research API and CSV export is implemented and awaiting review.
-Last updated: 2026-12-06.
+Status: Phase 6 is merged. Phase 7 dashboard is implemented and awaiting review. Do not start Phase 8.
+Last updated: 2026-12-07.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
-The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9 is the comprehensive benchmark and does not gate the first live run. Phases that introduce discovery, evidence, classification, deduplication, or scoring also add a feature-level fixture check in that phase. Contracts used by these phases are defined in [ARCHITECTURE.md](ARCHITECTURE.md). Identity, freshness, and configurable scoring decisions are in [adr/002-identity-and-scoring.md](adr/002-identity-and-scoring.md).
+The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9 is the comprehensive benchmark and does not gate the first live run. Phases that introduce discovery, evidence, classification, deduplication, or scoring also add a feature-level fixture check in that phase. Contracts used by these phases are defined in [ARCHITECTURE.md](ARCHITECTURE.md). Identity, freshness, and configurable scoring decisions are in [adr/002-identity-and-scoring.md](adr/002-identity-and-scoring.md). The verified U.S. market-presence gate is in [adr/004-us-market-presence-qualification.md](adr/004-us-market-presence-qualification.md).
 
 ## Milestones
 
@@ -120,6 +120,9 @@ Acceptance criteria:
 4. The CSV control downloads the API export.
 5. The UI contains no chat or free-form agent transcript.
 6. Browser verification covers the create, review, and export path on a desktop viewport.
+7. The offline demonstration uses the checked-in catalog when demo mode is explicit. Verified U.S. market presence is required for the qualified shortlist. A foreign headquarters remains eligible when that presence is verified. Unknown, missing, and contradicted presence stay visible with their scores and reasons.
+
+Implemented in [plans/phase-07-dashboard.md](plans/phase-07-dashboard.md). The quality gate passed. Phase 8 has not started.
 
 ## Phase 8 — Live providers
 

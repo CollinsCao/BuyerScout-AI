@@ -37,6 +37,11 @@ def test_live_mode_is_rejected_before_any_adapter_is_constructed() -> None:
     assert captured.value.code == "live_providers_disabled"
     assert captured.value.retryable is False
 
+    with pytest.raises(ProviderError) as demo_and_live:
+        build_providers(Settings(live_mode=True, demo_mode=True), search_factory=forbidden)
+
+    assert demo_and_live.value.code == "live_providers_disabled"
+
 
 def test_missing_and_live_provider_names_fail_closed() -> None:
     registry = build_providers(Settings())
@@ -172,6 +177,46 @@ async def test_procurement_empty_and_success_stay_on_the_fake_provider() -> None
     assert found.notices[0].url == "https://sam.example/notice/1"
     assert empty.notices == []
     assert run.budget.attempted["procurement"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ordinary_fake_mode_does_not_serve_the_demo_catalog() -> None:
+    registry = build_providers(Settings())
+    run = registry.open_run("plain-run")
+    response = await run.search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    page = await run.fetch("https://rheinwerk.example/us")
+
+    assert registry.mode == "fake"
+    assert response.provider_mode == "fake"
+    assert response.results == []
+    assert "headquartered in Germany" not in page.content
+
+
+@pytest.mark.asyncio
+async def test_demo_mode_restarts_the_catalog_for_each_run() -> None:
+    registry = build_providers(Settings(demo_mode=True))
+    first = await registry.open_run("demo-run-1").search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    await registry.open_run("demo-run-1").search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    await registry.open_run("demo-run-1").search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    restarted = await registry.open_run("demo-run-2").search(
+        SearchRequest(query="dishwasher importer", limit=5, timeout_seconds=5)
+    )
+    page = await registry.open_run("demo-run-2").fetch("https://rheinwerk.example/us")
+
+    assert registry.mode == "demo"
+    assert [item.url for item in first.results][0] == "https://importer.example/catalog"
+    assert [item.url for item in restarted.results] == [item.url for item in first.results]
+    assert first.provider_mode == "fake"
+    assert "headquartered in Germany" in page.content
+    assert page.provider_mode == "fake"
 
 
 def test_app_startup_rejects_live_mode_without_a_socket(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -23,6 +23,7 @@ from app.providers.contracts import (
     SearchResult,
     provider_failure,
 )
+from app.providers.demo_catalog import demo_page, demo_search_batch
 from app.providers.errors import ProviderError
 
 FAKE_RETRIEVED_AT = datetime(2026, 1, 15, tzinfo=UTC)
@@ -65,6 +66,15 @@ class FakeSearchProvider:
                     moment,
                     2,
                 ),
+            ]
+        elif self.scenario == "offline_demo":
+            call_index = sum(call.run_id == request.run_id for call in self.calls) - 1
+            results = [
+                _search_result(url, title, snippet, moment, rank)
+                for rank, (url, title, snippet) in enumerate(
+                    demo_search_batch(call_index),
+                    start=1,
+                )
             ]
         elif self.scenario == "duplicate_urls":
             repeated = _search_result(
@@ -198,6 +208,8 @@ def _fetch_response(scenario: str, request: FetchRequest, moment: datetime) -> F
         content_type = "application/pdf"
     elif scenario == "oversized":
         content = "x" * 8192
+    elif scenario == "offline_demo":
+        content = demo_page(request.url)
     elif scenario != "success":
         message = "unknown fetch scenario"
         raise ProviderError(message, code="provider_upstream")
