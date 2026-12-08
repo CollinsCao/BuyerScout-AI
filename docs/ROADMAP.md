@@ -135,7 +135,7 @@ Acceptance criteria:
 5. If credentials are not available, the phase records that blocker and does not substitute fabricated provider output.
 6. CI still has no provider credentials and still passes the offline suite.
 
-Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses. No paid call was made in that implementation, so none of them is live-verified. `python -m app.live_smoke` prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`.
+Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses and mock transports. No paid call was made, so none of them is live-verified. From `backend/`, `uv run python -m app.live_smoke` is preflight only and prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`. `check tavily`, `check anthropic`, and `research` are separate commands and were not run against the network.
 
 ## Phase 9 — Evaluation
 

@@ -191,14 +191,26 @@ class ProviderRun:
                     timeout,
                 )
             except LlmProviderError as exc:
+                self._remember_tokens(getattr(exc, "usage", None))
                 raise ProviderError(str(exc), code=exc.code, retryable=exc.retryable) from exc
 
         completion = await self._run("llm", self._registry.llm_label, None, invoke)
-        if completion.usage.input_tokens is not None or completion.usage.output_tokens is not None:
-            self.tokens_known = True
-            self.input_tokens += completion.usage.input_tokens or 0
-            self.output_tokens += completion.usage.output_tokens or 0
+        self._remember_tokens(completion.usage)
         return completion
+
+    def _remember_tokens(self, usage: object) -> None:
+        """Store token counts when a response includes them, including a rejected payload."""
+        if usage is None:
+            return
+        incoming = getattr(usage, "input_tokens", None)
+        outgoing = getattr(usage, "output_tokens", None)
+        if incoming is None and outgoing is None:
+            return
+        self.tokens_known = True
+        if isinstance(incoming, int) and not isinstance(incoming, bool) and incoming >= 0:
+            self.input_tokens += incoming
+        if isinstance(outgoing, int) and not isinstance(outgoing, bool) and outgoing >= 0:
+            self.output_tokens += outgoing
 
     def remaining_seconds(self) -> float:
         """Seconds left before the run deadline. This is not a hard preemption."""
@@ -263,6 +275,9 @@ class ProviderRun:
             if response.provider == "firecrawl" and self.accept_url(response.final_url) is None:
                 message = "rendered page final URL is not allowed"
                 raise ProviderError(message, code="fetch_blocked")
+            units = response.usage.reported_units
+            if units is not None:
+                self.reported_units["fetch"] = self.reported_units.get("fetch", 0) + units
             return response.model_copy(update={"redirects": hops, "requested_url": url})
         message = "redirect limit exceeded"
         raise ProviderError(message, code="fetch_blocked")

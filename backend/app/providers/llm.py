@@ -59,8 +59,14 @@ class LlmTimeoutError(LlmProviderError):
 class LlmResponseError(LlmProviderError):
     """The provider response did not match the task schema."""
 
-    def __init__(self, message: str = "LLM provider returned an invalid schema") -> None:
+    def __init__(
+        self,
+        message: str = "LLM provider returned an invalid schema",
+        *,
+        usage: LlmUsage | None = None,
+    ) -> None:
         super().__init__(message, code="llm_schema_invalid", retryable=False)
+        self.usage = usage
 
 
 @dataclass

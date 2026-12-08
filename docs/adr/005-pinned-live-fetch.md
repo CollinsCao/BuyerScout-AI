@@ -15,7 +15,7 @@ Firecrawl fetches from its own network. A local pin does not apply there. SAM.go
 
 1. The direct fetcher builds an httpcore pool whose backend dials the pinned address and ignores the host argument. The Host header and TLS server name stay on the URL hostname. TLS hostname verification stays on. Environment proxies stay off. Redirects are not followed inside the adapter.
 2. If this httpcore build has no `network_backend` parameter, and Firecrawl is not explicitly enabled, live mode fails closed.
-3. `robots.txt` is read on the same pin. A disallow, a robots redirect, or HTTP 401/403 blocks the page. Those failures do not fall through to Firecrawl.
+3. `robots.txt` is read on the same pin. The cache key is `scheme://host:port`. HTTP 404 allows the page. A disallow, a redirect, HTTP 401/403, any other non-200 response, an HTML body, or a failed robots request blocks the page. Those failures do not fall through to Firecrawl.
 4. Firecrawl is used only when `BUYERSCOUT_FIRECRAWL_ENABLED` is true and its key is present. The request uses the basic proxy. The response must include a source URL matching the request and a final URL. The final URL is checked by the URL policy. Firecrawl is not a bypass for a policy, robots, or authorization failure.
 5. SAM.gov is used only when `BUYERSCOUT_SAM_GOV_ENABLED` is true and its key is present. A disabled procurement provider raises. It does not return fixture notices. A notice does not create a company.
 

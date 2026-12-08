@@ -260,7 +260,7 @@ Live mode stays off. Fake mode still makes no provider call and can return no co
 
 Turning live mode on requires `BUYERSCOUT_TAVILY_API_KEY`, `BUYERSCOUT_ANTHROPIC_API_KEY`, and a documented `BUYERSCOUT_ANTHROPIC_MODEL`. Firecrawl and SAM.gov stay off unless their enable flags and keys are set. Missing credentials refuse startup. They do not load fixtures. Direct fetch dials the address pinned by the URL policy. Dollar cost stays unknown.
 
-No paid API was called for this phase. From `backend/`, `uv run python -m app.live_smoke` prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`.
+No paid API was called for this phase. From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`. `check tavily`, `check anthropic`, and `research` are separate commands. They were not run against the network, so no provider is live-verified.
 
 Checked on 2026-12-08, Python 3.12 via uv, against a new Postgres published only on `127.0.0.1:54336` with database `buyerscout_test`:
 
@@ -280,6 +280,26 @@ Checked on 2026-12-08, Python 3.12 via uv, against a new Postgres published only
 | Image on `127.0.0.1:8001` | Health 200 and ready 200 with `database: ok`. Live mode and demo mode were false. The container was removed after the check. |
 
 The 25 skipped tests are the PostgreSQL integration tests. Playwright used port 3001 because port 3000 was already taken. Those runs used demo mode and did not call Tavily, Firecrawl, SAM.gov, or Anthropic. Fixture companies are not real buyers.
+
+The quality gate on 2026-12-08 used a new Postgres published only on `127.0.0.1:54337` with database `buyerscout_test`. No provider call left the machine.
+
+| Check | Result |
+| --- | --- |
+| `uv sync --locked` | Resolved 68 packages; checked 65 packages |
+| `uv run pytest` without a test database | 234 passed, 25 skipped in 1.71s |
+| `uv run pytest` with `buyerscout_test` | 259 passed in 5.59s |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 49 source files |
+| `npm run lint` | Passed |
+| `npm run typecheck` | Passed |
+| `npm run build` | Next.js 16.5.1 compiled successfully |
+| `npx playwright test` | 11 passed in 12.1s, desktop Chrome at 1440×900, web port 3019 |
+| `docker compose config --quiet` | Configuration parsed |
+| `uv run alembic current` on `127.0.0.1:54337` | `0003_provider_mode` (head) |
+| `docker build -f backend/Dockerfile -t buyerscout-phase8-qg:local .` | Image built |
+| Image on `127.0.0.1:8001` | Health 200 and ready 200 with `database: ok`. The container was started with live mode and demo mode false, then removed. |
+
+Playwright used demo mode. The API container did not call Tavily, Firecrawl, SAM.gov, or Anthropic. `check` and `research` were not run.
 
 ## How to work in this repository
 

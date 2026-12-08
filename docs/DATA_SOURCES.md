@@ -3,7 +3,7 @@
 Status: Phase 8 contracts recorded from official docs on 2026-12-08.
 Last updated: 2026-12-08.
 
-The notes below were read from the vendor pages on 2026-12-08. No paid or authenticated API call was made. Dollar prices were not on the pages cited here, so cost stays unknown. A behavior that was not on those pages stays unknown.
+The notes below were read from the vendor pages on 2026-12-08. No paid or authenticated API call was made. A published unit price is recorded only when that page stated it. An account-specific rate, and any price the page did not state, stays unknown. A behavior that was not on those pages stays unknown.
 
 ## Source roles
 
@@ -42,7 +42,7 @@ Read on 2026-12-08 from [the search endpoint](https://docs.tavily.com/documentat
 - This adapter sends `search_depth: basic` (1 API credit), `auto_parameters: false`, `include_answer: false`, `include_raw_content: false`, `include_usage: true`, and `max_results` equal to the request limit. The architecture ceiling is 5. The endpoint allows up to 20.
 - A result uses `title`, `url`, and `content` as the snippet. A result without an HTTP URL is dropped. `request_id` and `score` stay in source metadata. `usage.credits` is stored when it is a non-negative integer.
 - Documented errors include 400, 401, 422, 429 with `Retry-After`, and 432/433 plan limits. 429 may be retried. 432 and 433 are not retried.
-- Dollar price per credit was not on the endpoint page. Cost stays unknown. A free-tier credit allowance mentioned outside the endpoint schema is not used as a price.
+- The credits page reviewed the same day states that a basic search is 1 API credit and that published pay-as-you-go is $0.008 per credit: [API credits](https://docs.tavily.com/documentation/api-credits). Monthly plans on that page list lower per-credit rates. This account's plan was not read, so `tavily_account_cost_usd` and `estimated_max_cost_usd` stay unknown. The published unit is not treated as the bill.
 
 The adapter does not call Tavily extract or crawl.
 
@@ -55,7 +55,7 @@ Read on 2026-12-08 from [the v2 scrape endpoint](https://docs.firecrawl.dev/api-
 - `POST https://api.firecrawl.dev/v2/scrape` with `Authorization: Bearer`.
 - The request sends `formats: ["markdown"]`, `onlyMainContent: true`, `onlyCleanContent: false`, `proxy: "basic"`, `maxAge: 0`, and `blockAds: true`. It does not send cookies, actions, or an enhanced proxy.
 - `metadata.sourceURL` must match the URL we sent. `metadata.url` is the final URL and is checked again by the URL policy. A response without both is rejected. Markdown is stored as `text/plain` so the existing media allowlist accepts it.
-- `metadata.provider.creditsCost` is stored when present. A dollar price was not on the page. Cost stays unknown.
+- The billing page reviewed the same day states 1 credit per markdown scrape and points to a pricing page for the dollar rate. That dollar rate was not copied. `firecrawl_dollar_price_usd` stays unknown. `metadata.provider.creditsCost` is stored when present.
 - Firecrawl fetches on its own network. The local DNS pin does not constrain that fetch. This path is not used after a robots denial, an authorization failure, or `fetch_blocked`.
 
 ## Direct fetch
@@ -71,7 +71,9 @@ This adapter is our code, using httpx 0.29.0 and httpcore 1.0.9, and it is the d
 - One user-agent string that identifies BuyerScout AI.
 - No cookies, no authentication, and no attempt to solve challenges.
 - The connection dials the pinned address. The original hostname is the Host header and the TLS server name. TLS verification stays on. Environment proxies are disabled.
-- `robots.txt` is fetched on the same pin first. A disallow, a redirect, or HTTP 401/403 blocks the page.
+- `robots.txt` is fetched on the same pin first. The in-process cache key is `scheme://host:port`. HTTP 404 allows the page. A disallow, a redirect, HTTP 401/403, any other non-200 response, an HTML body, or a failed robots request blocks the page and does not fall through to Firecrawl.
+- HTML is parsed with the Python 3.12 `html.parser`. Visible text is kept. `script`, `style`, `noscript`, and `template` content is omitted, including JSON-LD. An unclosed skipped element drops the rest of the page. Character references are decoded. The stored text is still capped at the request byte limit.
+- httpx decodes gzip before the size check. The decompressed stream is capped at `max_bytes`. There is no separate compression-ratio cap, so one already-decoded chunk can be large before that cap rejects the response.
 
 If a site refuses automated access, the fetch is recorded as blocked or upstream and the company remains partial. Firecrawl is not used to get around that refusal.
 
@@ -81,7 +83,7 @@ Classification: IMPLEMENTED_AND_CONTRACT_TESTED. Not live-verified. The path is 
 
 Read on 2026-12-08 from [Get Opportunities Public API](https://open.gsa.gov/api/get-opportunities-public-api/).
 
-- `GET https://api.sam.gov/opportunities/v2/search`. The API key is the `api_key` query parameter. It is not written into a stored URL, a log line, or an error message.
+- The version-control section lists production `GET https://api.sam.gov/opportunities/v2/search`. The same page also shows an older example, `https://api.sam.gov/prod/opportunities/v2/search`. The adapter uses the URL without `/prod/`. Which host answers a live call is unverified. The API key is the `api_key` query parameter. It is not written into a stored URL, a log line, or an error message.
 - `postedFrom` and `postedTo` are `MM/dd/yyyy` and the range cannot exceed one year. When the request omits both, the adapter uses the last 30 days through today. `limit` is the request limit, at most 5. `offset` is 0. One page is requested. `title` is the query, truncated to 150 characters.
 - A notice is kept only when `noticeId`, `title`, and an http(s) `uiLink` are present. A link containing `api_key=` is dropped. The adapter does not invent a sam.gov URL and does not fetch the description URL, because that URL needs the key.
 - `currently_open` is true only when `active` is `Yes`, `type` is present and is not `Award Notice` or `Justification`, `archiveDate` is empty, and `responseDeadLine` is empty or an ISO date on or after today. An award notice is not currently open. HTTP 404 is an empty result.
@@ -100,14 +102,14 @@ Read on 2026-12-08 from [Messages](https://platform.claude.com/docs/en/api/messa
 - `POST https://api.anthropic.com/v1/messages` with `x-api-key` and `anthropic-version: 2026-10-21`.
 - Structured output uses `output_config.format.type = json_schema`. The request sends no tools. System messages from the caller are not forwarded. The adapter system prompt says the user content is untrusted data.
 - Model ids listed on the overview that day, and the only ids this process accepts: `claude-fable-5-2`, `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`. An empty or unknown `BUYERSCOUT_ANTHROPIC_MODEL` refuses live startup. The recommended extraction model is `claude-haiku-5-5`. There is no silent default.
-- `usage.input_tokens` and `usage.output_tokens` are stored when they are non-negative integers. A dollar price was not taken from those pages. Cost stays unknown.
-- Invalid JSON or a payload that fails the schema raises `LlmResponseError`. The adapter does not repair it.
+- `usage.input_tokens` and `usage.output_tokens` are stored when they are non-negative integers, including when the payload is later rejected. A dollar price was not taken from those pages. `anthropic_token_price_usd` stays unknown.
+- The structured-outputs page says numeric constraints such as `minLength` and `maxLength` return HTTP 400, `additionalProperties` must be false, and optional parameters have a complexity limit of 24. The adapter strips those numeric constraints, sets `additionalProperties` to false, and marks every listed property required on the wire. Unique enum values are matched without regard to case, because the page does not guarantee casing. `stop_reason` `max_tokens` or `refusal` rejects the payload. The adapter does not repair it. Whether the full company-extraction grammar stays inside the published complexity limits is unverified until a live call.
 
-The workflow sends the task name, schema, and bounded source text. Page text is data. An excerpt verifies a fact only when it is contained in the retrieved document. A role id does not have to appear literally. The model cannot invent a company, a URL, a score, or a qualification.
+The workflow sends the task name, schema, and bounded source text. Page text is data. A verbatim excerpt is required and is not treated as proof by itself. A negated role, a sentence about a different company, an ambiguous role word, a cue that appears only inside the company name, or a prompt-injection sentence does not verify the fact. A denial of U.S. presence on any retrieved page leaves the claim contradicted. A newer retrieval date does not overturn that. The model cannot invent a company, a URL, a score, or a qualification.
 
 ## Public websites
 
-Allowed when the URL policy accepts the host and the response is public. The stored document is normalized text plus a content hash and a bounded excerpt. HTML script and style content are not sent to the LLM.
+Allowed when the URL policy accepts the host and the response is public. The stored document is normalized text plus a content hash and a bounded excerpt. HTML script and style content, including JSON-LD inside a script element, are not sent to the LLM.
 
 The project respects posted access limits. It does not rotate identities, solve interstitials, or reuse session cookies.
 
@@ -119,7 +121,11 @@ The public suffix list used for registrable domains is the vendored snapshot in 
 
 ## Live verification
 
-The sections above are implementation contracts. They are not evidence that a live request succeeded. `python -m app.live_smoke` from `backend/` prints the required providers, whether credentials are present, the request ceilings, and `estimated_max_cost_usd: unknown`. It prints `LIVE_SMOKE_PENDING` and makes no call unless live mode is configured and `BUYERSCOUT_LIVE_SMOKE_APPROVED` is exactly `yes`. That command was not run against the network in the Phase 8 implementation.
+The sections above are implementation contracts. They are not evidence that a live request succeeded. None of the providers is LIVE_VERIFIED.
+
+From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints credential presence, the selected model, enabled providers, request ceilings, the published Tavily unit, and `estimated_max_cost_usd: unknown`. It prints `LIVE_SMOKE_PENDING` when `BUYERSCOUT_LIVE_SMOKE_APPROVED` is not exactly `yes` or the live credentials are not ready. It does not open a provider connection in either case.
+
+`uv run python -m app.live_smoke check tavily` and `uv run python -m app.live_smoke check anthropic` are separate one-request checks. `uv run python -m app.live_smoke research` is a separate small PostgreSQL research run. Each returns 2 and prints `LIVE_SMOKE_PENDING` when approval or credentials are missing. Research also requires `BUYERSCOUT_DATABASE_URL`. Those three commands were not run against the network in the Phase 8 quality gate. Mock-transport tests cover budgets, cancellation, robots, and partial persistence. They do not show that a vendor accepted a request.
 
 GitHub Actions does not receive provider credentials. CI sets `BUYERSCOUT_LIVE_MODE` false.
 

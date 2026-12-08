@@ -4,7 +4,7 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 8, live providers, is implemented and contract-tested. Do not start Phase 9. Do not turn live mode on, and do not call Tavily, Firecrawl, SAM.gov, or Anthropic, unless the user explicitly asks for a live run.
+Phase 8, live providers, is implemented and contract-tested. None of the providers is live-verified. Do not start Phase 9. Do not turn live mode on, and do not call Tavily, Firecrawl, SAM.gov, or Anthropic, unless the user explicitly asks for a live run. The default `python -m app.live_smoke` command is preflight only. `check` and `research` are separate operator commands. Do not run them unless the user explicitly asks.
 
 The checked-in offline catalog is served only when `BUYERSCOUT_DEMO_MODE` is true. Ordinary fake mode can return an empty result. Live mode stays off unless `BUYERSCOUT_LIVE_MODE` is true and the required credentials are present. Live mode and demo mode cannot be combined. A missing credential fails closed. It does not fall back to fixtures.
 

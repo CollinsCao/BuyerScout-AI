@@ -8,9 +8,9 @@ checked on the same pin before the page is read. A missing pin fails closed.
 from __future__ import annotations
 
 import ipaddress
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import httpx
@@ -25,9 +25,35 @@ from app.providers.url_policy import _is_blocked_address
 
 USER_AGENT = "BuyerScoutAI/0.1 (+https://github.com/CollinsCao/BuyerScout-AI; public research)"
 _ALLOWED = ("text/html", "text/plain", "application/xhtml+xml")
-_SCRIPT = re.compile(r"(?is)<(script|style|noscript)\b[^>]*>.*?</\1>")
-_TAG = re.compile(r"(?s)<[^>]+>")
 _REDIRECTS = {301, 302, 303, 307, 308}
+_SKIP_TAGS = frozenset({"script", "style", "noscript", "template"})
+_BLOCK_TAGS = frozenset(
+    {
+        "address",
+        "article",
+        "blockquote",
+        "br",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "section",
+        "table",
+        "tr",
+        "ul",
+    }
+)
+_CELL_TAGS = frozenset({"td", "th"})
 
 
 class DirectPageFetcher:
@@ -52,7 +78,7 @@ class DirectPageFetcher:
 
 
     async def _require_allowed(self, request: FetchRequest, target: ConnectionTarget) -> None:
-        key = target.host
+        key = _robots_cache_key(target)
         if key not in self._robots:
             robots_url = _robots_url(target)
             robots_request = request.model_copy(
@@ -71,28 +97,17 @@ class DirectPageFetcher:
                     exc.fallback_allowed = False
                     raise
             else:
-                self._robots[key] = fetched.content if fetched.http_status == 200 else None
                 if fetched.http_status in {401, 403}:
-                    message = "robots.txt refused automated access"
-                    raise ProviderError(
-                        message,
-                        code="fetch_blocked",
-                        status_code=fetched.http_status,
-                    )
+                    _deny_robots("robots.txt refused automated access", fetched.http_status)
                 if fetched.http_status in _REDIRECTS:
-                    message = "robots.txt redirect was not followed"
-                    raise ProviderError(
-                        message,
-                        code="fetch_blocked",
-                        status_code=fetched.http_status,
-                    )
+                    _deny_robots("robots.txt redirect was not followed", fetched.http_status)
+                if fetched.http_status != 200 or _robots_unreadable(fetched.content):
+                    _deny_robots("robots.txt could not be checked", fetched.http_status)
+                self._robots[key] = fetched.content
         body = self._robots[key]
         path = urlsplit(request.url).path or "/"
         if body is not None and not robots_allows(body, path):
-            message = "robots.txt disallows this page"
-            denied = ProviderError(message, code="fetch_blocked")
-            denied.fallback_allowed = False
-            raise denied
+            _deny_robots("robots.txt disallows this page", None)
 
     async def _get(
         self,
@@ -150,15 +165,69 @@ class DirectPageFetcher:
 
 
 def html_to_text(body: bytes, content_type: str | None) -> str:
-    """Drop script and style content before the text is stored or sent to a model."""
+    """Convert a public page to text with the standard-library HTML parser.
+
+    Script, style, noscript, template, and comment content is omitted. An
+    unclosed skipped element omits the rest of the page. Character references
+    are decoded. The parser does not fetch links or run a browser.
+    """
     decoded = body.decode("utf-8", errors="replace")
     media = (content_type or "").split(";", 1)[0].strip().lower()
     if media == "text/plain":
         return decoded
-    without_code = _SCRIPT.sub(" ", decoded)
-    text = _TAG.sub(" ", without_code)
-    lines = [" ".join(line.split()) for line in text.splitlines()]
+    parser = _TextExtractor()
+    parser.feed(decoded)
+    parser.close()
+    lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
     return "\n".join(line for line in lines if line)
+
+
+class _TextExtractor(HTMLParser):
+    """Collect visible text. Skipped elements hide their contents."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._skip = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        del attrs
+        name = tag.lower()
+        if name in _SKIP_TAGS:
+            self._skip += 1
+            return
+        if self._skip:
+            return
+        if name in _BLOCK_TAGS:
+            self.parts.append("\n")
+        elif name in _CELL_TAGS:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        name = tag.lower()
+        if name in _SKIP_TAGS:
+            if self._skip:
+                self._skip -= 1
+            return
+        if self._skip:
+            return
+        if name in _BLOCK_TAGS or name in _CELL_TAGS:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_data(self, data: str) -> None:
+        if self._skip or not data:
+            return
+        self.parts.append(data)
+
+    def handle_comment(self, data: str) -> None:
+        del data
+
+    def handle_decl(self, decl: str) -> None:
+        del decl
 
 
 def _require_pin(request: FetchRequest) -> ConnectionTarget:
@@ -181,6 +250,23 @@ def _require_pin(request: FetchRequest) -> ConnectionTarget:
             message = "pinned address is not public"
             raise ProviderError(message, code="fetch_blocked")
     return target
+
+
+def _robots_cache_key(target: ConnectionTarget) -> str:
+    """One robots policy per origin. Scheme and port are part of the origin."""
+    return f"{target.scheme}://{target.host}:{target.port}"
+
+
+def _deny_robots(message: str, status_code: int | None) -> None:
+    denied = ProviderError(message, code="fetch_blocked", status_code=status_code)
+    denied.fallback_allowed = False
+    raise denied
+
+
+def _robots_unreadable(body: str) -> bool:
+    """An HTML document is not a robots policy we can apply."""
+    sample = body.lstrip()[:300].casefold()
+    return sample.startswith(("<!doctype", "<html")) or "<html" in sample
 
 
 def _robots_url(target: ConnectionTarget) -> str:

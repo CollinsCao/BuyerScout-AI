@@ -55,11 +55,16 @@ from app.workflow.domains import company_key, host_of, normalized_name, registra
 from app.workflow.extraction import (
     CandidateExtraction,
     CompanyExtraction,
+    Presence,
     SignalFact,
     facts_are_supported,
     provider_urls,
 )
-from app.workflow.live_facts import supporting_text, verify_live_extraction
+from app.workflow.live_facts import (
+    apply_cross_page_conflicts,
+    supporting_text,
+    verify_live_extraction,
+)
 from app.workflow.scoring import (
     CompanyScore,
     CompanyScoreInput,
@@ -384,6 +389,7 @@ class _Workflow:
             if company.facts is not None or not company.pages:
                 continue
             merged = CompanyExtraction()
+            live_pages: list[tuple[datetime, str]] = []
             for index, page_text in enumerate(company.page_texts):
                 try:
                     timeout = _bounded_timeout(
@@ -406,12 +412,20 @@ class _Workflow:
                 raw = CompanyExtraction.model_validate(completion.payload)
                 if self.run.mode == "live":
                     parsed = verify_live_extraction(raw, page_text)
+                    if index < len(company.pages):
+                        live_pages.append((company.pages[index].retrieved_at, page_text))
                     support = supporting_text(parsed)
                     if support and index < len(company.pages):
                         company.pages[index].excerpt = support[:1000]
                 else:
                     parsed = facts_are_supported(raw, page_text)
                 merged = _merge_facts(merged, parsed)
+            if self.run.mode == "live":
+                merged = apply_cross_page_conflicts(
+                    merged,
+                    live_pages,
+                    merged.canonical_name or company.name,
+                )
             company.facts = merged
             company.page_texts.clear()
             if merged.canonical_name:
@@ -690,6 +704,8 @@ class _Workflow:
             usage["llm_output_tokens"] = self.run.output_tokens
         if "search" in self.run.reported_units:
             usage["search_reported_credits"] = self.run.reported_units["search"]
+        if "fetch" in self.run.reported_units:
+            usage["fetch_reported_credits"] = self.run.reported_units["fetch"]
         return usage
 
     def _report(self, stage: str) -> None:
@@ -903,13 +919,14 @@ def _search_request(query: str, run: ProviderRun, timeout: float) -> SearchReque
 
 
 def _merge_facts(left: CompanyExtraction, right: CompanyExtraction) -> CompanyExtraction:
-    presence = left.us_presence
-    if right.us_presence == "contradicted" or (
-        presence == "verified" and right.us_presence == "not_found"
-    ):
+    pair = {left.us_presence, right.us_presence}
+    presence: Presence
+    if "contradicted" in pair or pair == {"verified", "not_found"}:
         presence = "contradicted"
-    elif presence == "missing":
+    elif left.us_presence == "missing":
         presence = right.us_presence
+    else:
+        presence = left.us_presence
     return CompanyExtraction(
         canonical_name=right.canonical_name or left.canonical_name,
         roles=_unique(left.roles + right.roles),
