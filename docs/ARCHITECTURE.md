@@ -601,6 +601,7 @@ Phase 1 reads:
 | `BUYERSCOUT_BIND_HOST` | `127.0.0.1` |
 | `BUYERSCOUT_BIND_PORT` | `8000` |
 | `BUYERSCOUT_LIVE_MODE` | `false` |
+| `BUYERSCOUT_DEMO_MODE` | `false` |
 | `BUYERSCOUT_WEB_ORIGIN` | `http://127.0.0.1:3000` |
 
 Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until the phase that reads them. Live mode remains false unless the operator sets it.
@@ -630,7 +631,7 @@ Phase 7 adds a Next.js, TypeScript, Tailwind, and shadcn/ui app in `frontend/`. 
 
 The export control calls the CSV endpoint. The UI has no chat surface and no free-form agent transcript. The browser calls only `NEXT_PUBLIC_BUYERSCOUT_API_ORIGIN`, which defaults to `http://127.0.0.1:8000` and is fixed at build time. The API allows `BUYERSCOUT_WEB_ORIGIN` and the localhost alias of that same port. The allowlist is not `*`.
 
-With live mode off, the default search and fetch providers return the checked-in offline catalog on reserved `*.example` hosts. That catalog is fixture provider output. It is not a user-supplied company list and it is not live discovery. The screen says so.
+With live mode off, ordinary fake search returns no results. `BUYERSCOUT_DEMO_MODE=true` selects the checked-in offline catalog on reserved `*.example` hosts. That catalog is fixture provider output. It is not a user-supplied company list and it is not live discovery. The screen and the API notice say so. The company list follows the API `limit` and `offset`, and the run progress counts stay the counts for the whole run.
 
 ## 20. Traceability
 

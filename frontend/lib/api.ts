@@ -8,6 +8,8 @@ export const SAMPLE_BRIEF =
 
 export const SAMPLE_ROLES = ["importer", "distributor", "wholesaler"] as const;
 
+export const COMPANY_PAGE_SIZE = 50;
+
 const TERMINAL = new Set(["completed", "completed_partial", "failed", "cancelled"]);
 
 export function isTerminal(status: string): boolean {
@@ -46,7 +48,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function listIndustries(): Promise<{ industries: Industry[] }> {
+export function listIndustries(): Promise<{ industries: Industry[]; demo_mode: boolean }> {
   return request("/api/v1/industries");
 }
 
@@ -58,26 +60,42 @@ export function getRun(runId: string): Promise<ResearchRun> {
   return request(`/api/v1/research-runs/${runId}`);
 }
 
-export function listCompanies(runId: string): Promise<{ companies: Company[] }> {
-  return request(`/api/v1/research-runs/${runId}/companies?limit=50`);
+export function listCompanies(
+  runId: string,
+  offset = 0,
+): Promise<{ companies: Company[]; limit: number; offset: number }> {
+  const params = new URLSearchParams({
+    limit: String(COMPANY_PAGE_SIZE),
+    offset: String(offset),
+  });
+  return request(`/api/v1/research-runs/${runId}/companies?${params.toString()}`);
 }
 
 export function getCompany(runId: string, companyId: string): Promise<Company> {
   return request(`/api/v1/research-runs/${runId}/companies/${companyId}`);
 }
 
-export function createRun(input: {
-  productDescription: string;
-  buyerCategories: string[];
-}): Promise<{ id: string; status: string }> {
-  return request("/api/v1/research-runs", {
+export function createRun(
+  input: {
+    productDescription: string;
+    buyerCategories: string[];
+  },
+  idempotencyKey: string,
+): Promise<{ id: string; status: string }> {
+  const init: RequestInit = {
     method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify({
       industry_id: "home_appliances",
       product_description: input.productDescription,
       target_geography: { country: "US" },
       buyer_categories: input.buyerCategories,
     }),
+  };
+  const send = () => request<{ id: string; status: string }>("/api/v1/research-runs", init);
+  return send().catch((error: unknown): Promise<{ id: string; status: string }> => {
+    if (error instanceof TypeError) return send();
+    throw error;
   });
 }
 

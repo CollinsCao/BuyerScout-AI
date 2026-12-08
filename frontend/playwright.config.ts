@@ -29,6 +29,7 @@ export default defineConfig({
         BUYERSCOUT_DATABASE_URL: databaseUrl,
         BUYERSCOUT_WEB_ORIGIN: webOrigin,
         BUYERSCOUT_LIVE_MODE: "false",
+        BUYERSCOUT_DEMO_MODE: "true",
         BUYERSCOUT_DISABLE_ENV_FILE: "1",
       },
     },

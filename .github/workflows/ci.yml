@@ -59,6 +59,7 @@ jobs:
       BUYERSCOUT_DATABASE_URL: postgresql+psycopg://buyerscout:buyerscout@127.0.0.1:5432/buyerscout_test
       BUYERSCOUT_WEB_ORIGIN: http://127.0.0.1:3000
       BUYERSCOUT_LIVE_MODE: "false"
+      BUYERSCOUT_DEMO_MODE: "true"
       CI: "true"
     steps:
       - uses: actions/checkout@v5
@@ -72,7 +73,7 @@ jobs:
         run: uv sync --locked
       - working-directory: backend
         run: uv run alembic upgrade head
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: npm

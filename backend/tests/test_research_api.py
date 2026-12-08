@@ -61,6 +61,7 @@ async def test_industries_and_invalid_runs_do_not_need_a_database(
 
     assert industries.status_code == 200
     assert industries.json()["industries"][0]["id"] == "home_appliances"
+    assert industries.json()["demo_mode"] is False
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "industry_not_found"
     assert country.status_code == 400

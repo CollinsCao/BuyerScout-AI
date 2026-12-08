@@ -72,6 +72,7 @@ The direct client identifies itself with a project user-agent, does not use cook
 ## Cost controls
 
 - Live mode is off unless `BUYERSCOUT_LIVE_MODE` is enabled.
+- Demo mode is off unless `BUYERSCOUT_DEMO_MODE` is enabled. The checked-in catalog is not the default fake-provider result, and those providers do not open a socket.
 - Fixture mode uses checked-in data and cannot call live adapters.
 - Each run copies the budget table and stops when a counter is exhausted. MVP settings may lower a limit and may not raise it above the documented default.
 - HTTP 429 waits for `Retry-After` only inside the remaining run time, and never for more than 30 seconds.

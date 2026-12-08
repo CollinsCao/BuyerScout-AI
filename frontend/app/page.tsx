@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { StatusBadge } from "@/components/badges";
 import { FixtureNotice, Shell } from "@/components/shell";
@@ -14,6 +14,7 @@ import {
   listIndustries,
   listRuns,
 } from "@/lib/api";
+import { requestIdentity, sameRequestAttempt, type IdempotencyAttempt } from "@/lib/idempotency";
 import { formatWhen, roleLabel } from "@/lib/labels";
 import type { Industry, ResearchRun } from "@/lib/types";
 
@@ -23,9 +24,12 @@ export default function HomePage() {
   const [runs, setRuns] = useState<ResearchRun[]>([]);
   const [description, setDescription] = useState(SAMPLE_BRIEF);
   const [roles, setRoles] = useState<string[]>([...SAMPLE_ROLES]);
+  const [demoMode, setDemoMode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const attemptRef = useRef<IdempotencyAttempt | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +37,7 @@ export default function HomePage() {
       .then(([packs, recent]) => {
         if (cancelled) return;
         setIndustry(packs.industries[0] ?? null);
+        setDemoMode(packs.demo_mode === true);
         setRuns(recent.runs);
       })
       .catch((caught: unknown) => {
@@ -58,22 +63,32 @@ export default function HomePage() {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submittingRef.current) return;
+    const identity = requestIdentity(description, roles);
+    const attempt = sameRequestAttempt(attemptRef.current, identity);
+    attemptRef.current = attempt;
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
-      const created = await createRun({
-        productDescription: description.trim(),
-        buyerCategories: roles,
-      });
+      const created = await createRun(
+        {
+          productDescription: description.trim(),
+          buyerCategories: roles,
+        },
+        attempt.key,
+      );
+      attemptRef.current = null;
       router.push(`/runs/${created.id}`);
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "The research run could not be started.");
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
   return (
-    <Shell>
+    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -90,7 +105,13 @@ export default function HomePage() {
               : "Loading the industry pack."}
           </p>
         </div>
-        <FixtureNotice />
+        <FixtureNotice
+          text={
+            demoMode
+              ? "Offline demonstration. The sample brief loads the checked-in catalog. These companies are not real buyers."
+              : "Live discovery is off. The offline demonstration catalog is not loaded. Results are not live-discovered buyers."
+          }
+        />
         {error ? (
           <p className="rounded-md border border-[#e7c1c1] bg-[#fdf6f6] px-4 py-3 text-sm text-[#8d2b2b]">
             {error}
@@ -116,7 +137,12 @@ export default function HomePage() {
                 rows={5}
                 className="mt-2 w-full rounded-md border border-[#c9d3dc] px-3 py-2 text-sm leading-6 outline-none focus:border-[#0c6b58]"
               />
-              <p className="mt-1 text-xs text-[#5c6b78]">20 to 5,000 characters. The sample brief loads the offline catalog.</p>
+              <p className="mt-1 text-xs text-[#5c6b78]">
+                20 to 5,000 characters.
+                {demoMode
+                  ? " The sample brief loads the offline catalog."
+                  : " Demo mode is off, so this request does not load the offline catalog."}
+              </p>
             </div>
             <div>
               <label htmlFor="country" className="text-sm font-medium">

@@ -1,6 +1,12 @@
 import Link from "next/link";
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({
+  children,
+  modeLabel = "Not live discovery",
+}: {
+  children: React.ReactNode;
+  modeLabel?: string;
+}) {
   return (
     <div className="min-h-screen bg-[#f3f5f7] text-[#16202a]">
       <header className="border-b border-[#d7dee6] bg-white">
@@ -12,7 +18,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="text-sm text-[#5c6b78]">U.S. buyer research</span>
           </Link>
           <span className="rounded-full border border-[#d7c4a3] bg-[#fbf6ee] px-3 py-1 text-xs font-medium tracking-wide text-[#6b4e22]">
-            Fixture mode
+            {modeLabel}
           </span>
         </div>
       </header>

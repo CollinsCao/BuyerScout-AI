@@ -18,6 +18,7 @@ def test_defaults_disable_live_mode_and_bind_localhost() -> None:
     assert settings.bind_port == 8000
     assert settings.web_origin == "http://127.0.0.1:3000"
     assert settings.live_mode is False
+    assert settings.demo_mode is False
     assert settings.service_name == SERVICE_NAME
     assert settings.version == APP_VERSION
 
@@ -50,6 +51,15 @@ def test_live_mode_can_be_enabled_explicitly(monkeypatch: pytest.MonkeyPatch) ->
     assert Settings().live_mode is True
 
 
+def test_demo_mode_stays_off_unless_it_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().demo_mode is False
+
+    monkeypatch.setenv("BUYERSCOUT_DEMO_MODE", "true")
+
+    assert Settings().demo_mode is True
+    assert Settings().live_mode is False
+
+
 @pytest.mark.parametrize(
     "environment",
     [
@@ -60,6 +70,7 @@ def test_live_mode_can_be_enabled_explicitly(monkeypatch: pytest.MonkeyPatch) ->
         {"BUYERSCOUT_BIND_HOST": ""},
         {"BUYERSCOUT_DATABASE_URL": "mysql://buyerscout:secret@127.0.0.1/buyerscout"},
         {"BUYERSCOUT_LIVE_MODE": "sometimes"},
+        {"BUYERSCOUT_DEMO_MODE": "sometimes"},
     ],
 )
 def test_invalid_configuration_is_rejected(

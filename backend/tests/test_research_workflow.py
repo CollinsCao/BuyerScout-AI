@@ -666,7 +666,8 @@ async def test_offline_demo_keeps_foreign_headquarters_and_blocks_unverified_pre
         geography=GeographicConstraint(country="US"),
         buyer_categories=["importer", "distributor", "wholesaler"],
     )
-    registry = build_providers(Settings())
+    registry = build_providers(Settings(demo_mode=True))
+    assert registry.mode == "demo"
     run = registry.open_run("offline-demo")
     store = MemoryStore()
     outcome = await run_research(

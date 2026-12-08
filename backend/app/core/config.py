@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     bind_port: int = Field(default=8000, ge=1, le=65535)
     web_origin: str = "http://127.0.0.1:3000"
     live_mode: bool = False
+    demo_mode: bool = False
     industry_pack_dir: str | None = None
     max_concurrent_runs: int = Field(default=2, ge=1, le=4)
 

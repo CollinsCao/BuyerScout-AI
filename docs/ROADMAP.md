@@ -120,9 +120,9 @@ Acceptance criteria:
 4. The CSV control downloads the API export.
 5. The UI contains no chat or free-form agent transcript.
 6. Browser verification covers the create, review, and export path on a desktop viewport.
-7. The offline demonstration uses the checked-in catalog. Verified U.S. market presence is required for the qualified shortlist. A foreign headquarters remains eligible when that presence is verified. Unknown, missing, and contradicted presence stay visible with their scores and reasons.
+7. The offline demonstration uses the checked-in catalog when demo mode is explicit. Verified U.S. market presence is required for the qualified shortlist. A foreign headquarters remains eligible when that presence is verified. Unknown, missing, and contradicted presence stay visible with their scores and reasons.
 
-Implemented in [plans/phase-07-dashboard.md](plans/phase-07-dashboard.md). Awaiting review. Not merged.
+Implemented in [plans/phase-07-dashboard.md](plans/phase-07-dashboard.md). The quality gate passed. Phase 8 has not started.
 
 ## Phase 8 — Live providers
 

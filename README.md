@@ -212,15 +212,15 @@ The 22 skipped tests are the PostgreSQL integration tests. They run only against
 
 ## Phase 7 dashboard
 
-The dashboard is a local Next.js app in `frontend/`. It submits a fixture-mode run, shows the qualified shortlist separately from companies that failed a gate, opens the score, claims, evidence, and buying signals, and downloads the CSV. There is no chat surface.
+The dashboard is a local Next.js app in `frontend/`. It submits a research run, shows the qualified shortlist separately from companies that failed a gate, opens the score, claims, evidence, and buying signals, and downloads the CSV. There is no chat surface.
 
-Verified U.S. market presence is required for the shortlist. Rheinwerk Kitchen Supply is headquartered in Germany and stays qualified because its U.S. distribution is verified. Overseas Appliance Trading, Contested Supply Co, and Atlas Trade Desk stay off the shortlist with their scores and reasons. Summit Appliance Manufacturing stays rejected as competitor-only. These companies come from the checked-in catalog. They are not real buyers.
+Verified U.S. market presence is required for the shortlist. In the offline catalog, Rheinwerk Kitchen Supply's source text says it is headquartered in Germany, and it stays qualified because its U.S. distribution is verified. The company page shows that source text. It does not infer a headquarters fact from the word. Overseas Appliance Trading, Contested Supply Co, and Atlas Trade Desk stay off the shortlist with their scores and reasons. Summit Appliance Manufacturing stays rejected as competitor-only. These companies come from the checked-in catalog only when demo mode is on. They are not real buyers.
 
 Start PostgreSQL, then from `backend/`:
 
 ```text
 UV_PROJECT_ENVIRONMENT=venv uv run alembic upgrade head
-UV_PROJECT_ENVIRONMENT=venv uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+BUYERSCOUT_DEMO_MODE=true UV_PROJECT_ENVIRONMENT=venv uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 From `frontend/`:
@@ -231,7 +231,7 @@ npm run build
 npm run start -- --hostname 127.0.0.1 --port 3000
 ```
 
-Keep `BUYERSCOUT_LIVE_MODE` false. The API origin baked into the dashboard defaults to `http://127.0.0.1:8000`. `BUYERSCOUT_WEB_ORIGIN` defaults to `http://127.0.0.1:3000`.
+Keep `BUYERSCOUT_LIVE_MODE` false. `BUYERSCOUT_DEMO_MODE` defaults to false, which leaves ordinary fake search empty. Set it to true for the checked-in catalog. The API origin baked into the dashboard defaults to `http://127.0.0.1:8000`. `BUYERSCOUT_WEB_ORIGIN` defaults to `http://127.0.0.1:3000`.
 
 Screenshots from the desktop run are in [docs/images/phase-07/](docs/images/phase-07/).
 
@@ -250,6 +250,8 @@ From this session on 2026-12-07, Python 3.12.16 and uv 0.13.10. PostgreSQL was `
 | `git diff --check` | No whitespace errors |
 
 The 23 skipped tests are the PostgreSQL integration tests. They run only against loopback `buyerscout_test`. Playwright used port 3017 because port 3000 was already taken on this machine. CI uses port 3000. The Playwright timing is a fixture-path check. It is not field latency. Fixture companies are not real buyers.
+
+The quality gate on 2026-12-08, still on Python 3.12.16, uv 0.13.10, and the same `buyerscout_test` database on `127.0.0.1:54334`, recorded `uv run ruff check .` clean, mypy success for 38 files, 226 pytest passes in 6.27s with the database, 202 passes and 24 skips in 1.38s without it, and the golden fixture at 0.0289 seconds. Frontend lint, typecheck, and the Next.js 16.5.1 production build passed. Playwright passed 11 tests in 9.5s on desktop Chrome at 1440×900, using port 3018 because port 3000 was taken. `git diff --check` was clean. `docker compose config --quiet` parsed, and `docker build -f backend/Dockerfile -t buyerscout-phase7-gate:local .` completed. The image answered health 200 and ready 200 with `demo_mode` false, published only on `127.0.0.1:8001`. The smoke container was removed after the check.
 
 ## How to work in this repository
 

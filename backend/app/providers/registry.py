@@ -356,16 +356,19 @@ def build_providers(
     if settings.live_mode:
         message = "live providers are not available"
         raise ProviderError(message, code="live_providers_disabled")
+    # The checked-in catalog is opt-in. Ordinary fake mode searches return nothing.
+    scenario = "offline_demo" if settings.demo_mode else "empty"
     selected_search = search
     if selected_search is None:
         selected_search = (
             search_factory()
             if search_factory is not None
-            else FakeSearchProvider(scenario="offline_demo")
+            else FakeSearchProvider(scenario=scenario)
         )
-    return ProviderRegistry(
+    fetch_scenario = "offline_demo" if settings.demo_mode else "success"
+    registry = ProviderRegistry(
         search=selected_search,
-        fetch=fetch if fetch is not None else FakePageFetchProvider(scenario="offline_demo"),
+        fetch=fetch if fetch is not None else FakePageFetchProvider(scenario=fetch_scenario),
         procurement=procurement if procurement is not None else FakeProcurementProvider(),
         llm=llm if llm is not None else FakeLlmProvider(),
         url_policy=url_policy if url_policy is not None else UrlPolicy(ExampleDnsResolver()),
@@ -375,6 +378,8 @@ def build_providers(
         sleep=sleep if sleep is not None else asyncio.sleep,
         jitter=jitter if jitter is not None else _no_jitter,
     )
+    registry.mode = "demo" if settings.demo_mode else "fake"
+    return registry
 
 
 def _bind_run[T: SearchRequest | ProcurementRequest](request: T, run_id: str) -> T:

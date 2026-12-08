@@ -9,6 +9,7 @@ import { FixtureNotice, Shell } from "@/components/shell";
 import { getCompany } from "@/lib/api";
 import { claimLabel, componentRows, formatWhen, roleLabel } from "@/lib/labels";
 import type { Company } from "@/lib/types";
+import { safeHttpUrl } from "@/lib/urls";
 
 export default function CompanyRoute() {
   return (
@@ -46,13 +47,11 @@ function CompanyPage() {
   const other =
     company?.claims.filter((claim) => claim.status !== "verified" && claim.status !== "inferred") ??
     [];
-  const foreignHeadquarters = Boolean(
-    company?.us_presence === "verified" &&
-      company.evidence.some((item) => /headquartered/i.test(item.excerpt)),
-  );
+  const demoMode =
+    company?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
 
   return (
-    <Shell>
+    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
       <div className="space-y-6">
         <Link href={`/runs/${params.id}`} className="text-sm text-[#0c6b58] hover:underline">
           Back to the run
@@ -82,11 +81,6 @@ function CompanyPage() {
               </div>
             </div>
             <FixtureNotice text={company.fixture_notice} />
-            {foreignHeadquarters ? (
-              <p className="rounded-md border border-[#d7dee6] bg-white px-4 py-3 text-sm leading-6">
-                Headquarters are outside the United States. Verified U.S. commercial activity keeps this company eligible.
-              </p>
-            ) : null}
             {company.qualification_reasons.length > 0 ? (
               <section className="rounded-lg border border-[#ead9b8] bg-[#fbf6ee] px-4 py-4">
                 <h2 className="text-sm font-medium text-[#6b4e22]">Qualification gates</h2>
@@ -140,12 +134,7 @@ function CompanyPage() {
               <ul className="divide-y divide-[#eef2f5]">
                 {company.evidence.map((item) => (
                   <li key={`${item.url}-${item.retrieved_at}`} className="space-y-2 px-5 py-4">
-                    <a
-                      href={item.url}
-                      className="text-sm font-medium text-[#0c6b58] underline-offset-4 hover:underline"
-                    >
-                      {item.url}
-                    </a>
+                    <EvidenceLink url={item.url} />
                     <p className="text-xs tracking-wide text-[#5c6b78] uppercase">
                       {item.source_type.replaceAll("_", " ")} · {formatWhen(item.retrieved_at)}
                     </p>
@@ -176,6 +165,22 @@ function CompanyPage() {
         )}
       </div>
     </Shell>
+  );
+}
+
+function EvidenceLink({ url }: { url: string }) {
+  const href = safeHttpUrl(url);
+  if (!href) {
+    return <p className="text-sm font-medium break-all text-[#31404d]">{url}</p>;
+  }
+  return (
+    <a
+      href={href}
+      rel="noreferrer"
+      className="text-sm font-medium break-all text-[#0c6b58] underline-offset-4 hover:underline"
+    >
+      {url}
+    </a>
   );
 }
 

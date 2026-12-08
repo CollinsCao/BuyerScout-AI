@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/badges";
 import { CompanyTable } from "@/components/company-table";
@@ -20,60 +20,158 @@ export default function RunRoute() {
   );
 }
 
+function pageContinues(received: number, limit: number, loaded: number, researched: number): boolean {
+  return received === limit && loaded < researched;
+}
+
 function RunPage() {
   const params = useParams<{ id: string }>();
   const runId = params.id;
   const [run, setRun] = useState<ResearchRun | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [companiesError, setCompaniesError] = useState<string | null>(null);
+  const [loadingCompanies, setLoadingCompanies] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadedRunId, setLoadedRunId] = useState(runId);
+  const generation = useRef(0);
+  if (loadedRunId !== runId) {
+    setLoadedRunId(runId);
+    setRun(null);
+    setCompanies([]);
+    setError(null);
+    setCompaniesError(null);
+    setHasMore(false);
+    setLoadingCompanies(false);
+  }
 
   useEffect(() => {
-    let cancelled = false;
+    const current = generation.current + 1;
+    generation.current = current;
     let timer = 0;
+    let announced = false;
 
     async function load() {
       try {
         const next = await getRun(runId);
-        if (cancelled) return;
-        setRun(next);
+        if (generation.current !== current) return;
+        setRun((previous) => {
+          if (previous && isTerminal(previous.status) && !isTerminal(next.status)) return previous;
+          return next;
+        });
+        setError(null);
         if (next.progress.companies_researched > 0 || isTerminal(next.status)) {
-          const page = await listCompanies(runId);
-          if (!cancelled) setCompanies(page.companies);
+          if (!announced) setLoadingCompanies(true);
+          try {
+            const page = await listCompanies(runId, 0);
+            if (generation.current !== current) return;
+            setCompanies(page.companies);
+            setHasMore(
+              isTerminal(next.status) &&
+                pageContinues(
+                  page.companies.length,
+                  page.limit,
+                  page.companies.length,
+                  next.progress.companies_researched,
+                ),
+            );
+            setCompaniesError(null);
+            announced = true;
+          } catch (caught: unknown) {
+            if (generation.current === current) {
+              setCompaniesError(messageFrom(caught, "The company list could not be loaded."));
+            }
+          } finally {
+            if (generation.current === current) setLoadingCompanies(false);
+          }
         }
-        if (!isTerminal(next.status)) {
+        if (generation.current === current && !isTerminal(next.status)) {
           timer = window.setTimeout(() => void load(), 1000);
         }
       } catch (caught: unknown) {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : "The research run could not be loaded.");
+        if (generation.current === current) {
+          setError(messageFrom(caught, "The research run could not be loaded."));
         }
       }
     }
 
     void load();
     return () => {
-      cancelled = true;
+      generation.current += 1;
       window.clearTimeout(timer);
     };
   }, [runId]);
 
   async function onCancel() {
     setError(null);
+    const current = generation.current;
     try {
       await cancelRun(runId);
       const next = await getRun(runId);
-      setRun(next);
+      if (generation.current === current) setRun(next);
     } catch (caught: unknown) {
-      setError(caught instanceof Error ? caught.message : "The run could not be cancelled.");
+      setError(messageFrom(caught, "The run could not be cancelled."));
+    }
+  }
+
+  async function loadMore() {
+    if (!run || loadingCompanies || !hasMore) return;
+    const current = generation.current;
+    const offset = companies.length;
+    const researched = run.progress.companies_researched;
+    setLoadingCompanies(true);
+    setCompaniesError(null);
+    try {
+      const page = await listCompanies(runId, offset);
+      if (generation.current !== current) return;
+      setCompanies((existing) => {
+        const seen = new Set(existing.map((company) => company.company_id));
+        const added = page.companies.filter((company) => !seen.has(company.company_id));
+        return [...existing, ...added];
+      });
+      setHasMore(pageContinues(page.companies.length, page.limit, offset + page.companies.length, researched));
+    } catch (caught: unknown) {
+      if (generation.current === current) {
+        setCompaniesError(messageFrom(caught, "The company list could not be loaded."));
+      }
+    } finally {
+      if (generation.current === current) setLoadingCompanies(false);
+    }
+  }
+
+  async function retryCompanies() {
+    const current = generation.current;
+    setLoadingCompanies(true);
+    setCompaniesError(null);
+    try {
+      const page = await listCompanies(runId, 0);
+      if (generation.current !== current) return;
+      setCompanies(page.companies);
+      const researched = run?.progress.companies_researched ?? page.companies.length;
+      setHasMore(
+        Boolean(run && isTerminal(run.status)) &&
+          pageContinues(page.companies.length, page.limit, page.companies.length, researched),
+      );
+    } catch (caught: unknown) {
+      if (generation.current === current) {
+        setCompaniesError(messageFrom(caught, "The company list could not be loaded."));
+      }
+    } finally {
+      if (generation.current === current) setLoadingCompanies(false);
     }
   }
 
   const qualified = companies.filter((company) => company.qualification === "qualified");
   const held = companies.filter((company) => company.qualification !== "qualified");
   const progress = run?.progress;
+  const researched = progress?.companies_researched ?? 0;
+  const qualifiedTotal = progress?.qualified_companies ?? 0;
+  const heldTotal = Math.max(researched - qualifiedTotal, 0);
+  const demoMode =
+    run?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
 
   return (
-    <Shell>
+    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -108,9 +206,32 @@ function RunPage() {
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Metric label="Stage" value={stageLabel(progress?.stage ?? null)} />
           <Metric label="Stop" value={run ? stopReasonLabel(run.stop_reason) : "Loading"} />
-          <Metric label="Companies researched" value={String(progress?.companies_researched ?? 0)} />
-          <Metric label="Qualified" value={String(progress?.qualified_companies ?? 0)} />
+          <Metric label="Companies researched" value={String(researched)} />
+          <Metric label="Qualified" value={String(qualifiedTotal)} />
         </section>
+        {run && isTerminal(run.status) && researched > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-[#5c6b78]">
+              Showing {companies.length} of {researched} researched companies.
+            </p>
+            {hasMore ? (
+              <Button type="button" variant="secondary" onClick={() => void loadMore()} disabled={loadingCompanies}>
+                {loadingCompanies ? "Loading companies…" : "Load more companies"}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {loadingCompanies ? <p className="text-sm text-[#5c6b78]">Loading companies.</p> : null}
+        {companiesError ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e7c1c1] bg-[#fdf6f6] px-4 py-3">
+            <p className="text-sm text-[#8d2b2b]" role="alert">
+              {companiesError}
+            </p>
+            <Button type="button" variant="secondary" onClick={() => void retryCompanies()} disabled={loadingCompanies}>
+              Retry company list
+            </Button>
+          </div>
+        ) : null}
         <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
           <div className="flex items-end justify-between gap-3 border-b border-[#e1e7ed] px-4 py-4">
             <div>
@@ -119,13 +240,17 @@ function RunPage() {
                 Verified U.S. market presence is required. A foreign headquarters stays eligible when that presence is verified.
               </p>
             </div>
-            <p className="text-sm tabular-nums text-[#5c6b78]">{qualified.length}</p>
+            <p className="text-sm tabular-nums text-[#5c6b78]" aria-label="Qualified count">
+              {qualifiedTotal}
+            </p>
           </div>
           {qualified.length === 0 ? (
             <p className="px-4 py-8 text-sm leading-6 text-[#5c6b78]">
-              {run && isTerminal(run.status)
-                ? "No company cleared every qualification gate. Researched companies stay below with their scores and the gates they failed."
-                : "Research is still running."}
+              {qualifiedTotal > 0
+                ? "Qualified companies are on another page of this run."
+                : run && isTerminal(run.status)
+                  ? "No company cleared every qualification gate. Researched companies stay below with their scores and the gates they failed."
+                  : "Research is still running."}
             </p>
           ) : (
             <CompanyTable runId={runId} companies={qualified} showReasons={false} />
@@ -139,13 +264,25 @@ function RunPage() {
                 Unknown, missing, or contradicted U.S. presence stays here, along with rejected competitors.
               </p>
             </div>
-            <p className="text-sm tabular-nums text-[#5c6b78]">{held.length}</p>
+            <p className="text-sm tabular-nums text-[#5c6b78]" aria-label="Held count">
+              {heldTotal}
+            </p>
           </div>
-          <CompanyTable runId={runId} companies={held} showReasons />
+          {held.length === 0 ? (
+            <p className="px-4 py-8 text-sm text-[#5c6b78]">
+              {heldTotal > 0 ? "These companies are on another page of this run." : "No companies in this group."}
+            </p>
+          ) : (
+            <CompanyTable runId={runId} companies={held} showReasons />
+          )}
         </section>
       </div>
     </Shell>
   );
+}
+
+function messageFrom(caught: unknown, fallback: string): string {
+  return caught instanceof Error ? caught.message : fallback;
 }
 
 function Metric({ label, value }: { label: string; value: string }) {

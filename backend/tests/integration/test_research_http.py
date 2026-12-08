@@ -96,6 +96,15 @@ class _GateSearch:
         )
 
 
+def _enable_demo(api_client: _Client) -> None:
+    settings = api_client.app.state.settings
+    if not isinstance(settings, Settings):
+        message = "settings missing"
+        raise TypeError(message)
+    settings.demo_mode = True
+    api_client.app.state.providers = build_providers(settings)
+
+
 async def _wait(client: _Client, run_id: str) -> dict[str, object]:
     await client.app.state.jobs.wait(UUID(run_id))
     response = await client.get(f"/api/v1/research-runs/{run_id}")
@@ -162,6 +171,7 @@ async def test_fixture_run_returns_ranked_results_and_matching_csv(
 async def test_create_returns_before_the_offline_demo_finishes(
     api_client: _Client,
 ) -> None:
+    _enable_demo(api_client)
     created = await api_client.post("/api/v1/research-runs", json=_body())
     run_id = created.json()["id"]
     status = await _wait(api_client, run_id)
@@ -176,8 +186,15 @@ async def test_create_returns_before_the_offline_demo_finishes(
 
     assert created.status_code == 202
     assert created.json()["status"] == "queued"
+    assert run_id != second_id
     assert status["status"] == "completed"
     assert status["stop_reason"] == "no_new_domains"
+    assert "This shortlist is the offline demonstration catalog" in str(status["fixture_notice"])
+    assert "not real buyers" in str(status["fixture_notice"])
+    assert "This shortlist is the offline demonstration catalog" in str(
+        second_status["fixture_notice"]
+    )
+    assert names == second_names
     assert "Harbor Appliance Imports" in names
     assert "Overseas Appliance Trading" in names
     assert "Summit Appliance Manufacturing" in names
@@ -189,9 +206,36 @@ async def test_create_returns_before_the_offline_demo_finishes(
 
 
 @pytest.mark.asyncio
+async def test_ordinary_fake_mode_returns_no_companies_on_consecutive_runs(
+    api_client: _Client,
+) -> None:
+    created = await api_client.post("/api/v1/research-runs", json=_body())
+    run_id = created.json()["id"]
+    status = await _wait(api_client, run_id)
+    companies = await api_client.get(f"/api/v1/research-runs/{run_id}/companies")
+    second = await api_client.post("/api/v1/research-runs", json=_body())
+    second_id = second.json()["id"]
+    second_status = await _wait(api_client, second_id)
+    second_companies = await api_client.get(f"/api/v1/research-runs/{second_id}/companies")
+
+    assert run_id != second_id
+    assert status["status"] == "completed"
+    assert status["progress"]["companies_researched"] == 0
+    assert companies.json()["companies"] == []
+    notice = str(status["fixture_notice"])
+    assert "This shortlist is the offline demonstration catalog" not in notice
+    assert "catalog is not loaded" in notice
+    assert "not real buyers" in notice
+    assert second_status["progress"]["companies_researched"] == 0
+    assert second_companies.json()["companies"] == []
+    assert second_companies.json()["offset"] == 0
+
+
+@pytest.mark.asyncio
 async def test_offline_demo_keeps_rejected_companies_off_the_qualified_shortlist(
     api_client: _Client,
 ) -> None:
+    _enable_demo(api_client)
     created = await api_client.post(
         "/api/v1/research-runs",
         json=_body(
