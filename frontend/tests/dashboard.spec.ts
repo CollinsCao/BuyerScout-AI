@@ -184,6 +184,7 @@ test("a double-click submits one research request", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(posts).toBe(1);
   release();
+  await expect(page).toHaveURL(/\/runs\//, { timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
 });
 
