@@ -11,6 +11,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -36,6 +37,12 @@ _CLAIM_TYPE = (
 _CLAIM_STATUS = "status IN ('verified', 'inferred', 'unverified', 'contradicted')"
 _ROLE_STATUS = "status IN ('verified', 'inferred')"
 _QUALIFICATION = "qualification IN ('qualified', 'unqualified', 'rejected')"
+_IDENTITY = "identity_status IN ('provisional', 'confirmed')"
+_SOURCE_CLASS = (
+    "source_class IN ('potential_buyer_website', 'discovery_source', 'contextual_source', "
+    "'irrelevant_source', 'unknown_source')"
+)
+_DISCOVERY_OUTCOME = "outcome IN ('unresolved', 'rejected', 'resolved')"
 _SIGNAL = (
     "signal_type IN ('procurement_opportunity', 'request_for_proposal', 'new_facility', "
     "'infrastructure_expansion', 'product_portfolio_expansion', 'technology_upgrade')"
@@ -130,12 +137,19 @@ class SearchQueryRow(Base):
     )
     iteration: Mapped[int] = mapped_column(Integer)
     query_text: Mapped[str] = mapped_column(Text)
+    intent: Mapped[str] = mapped_column(
+        String(80),
+        default="role_search",
+        server_default="role_search",
+    )
+    rationale: Mapped[str] = mapped_column(Text, default="", server_default="")
 
 
 class SearchResultRow(Base):
     """A provider result. A snippet is not verifying evidence."""
 
     __tablename__ = "search_results"
+    __table_args__ = (CheckConstraint(_SOURCE_CLASS, name="ck_search_results_source_class"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     query_id: Mapped[uuid.UUID] = mapped_column(
@@ -149,6 +163,11 @@ class SearchResultRow(Base):
     rank: Mapped[int | None] = mapped_column(Integer)
     provider: Mapped[str] = mapped_column(String(80))
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_class: Mapped[str] = mapped_column(
+        String(40),
+        default="unknown_source",
+        server_default="unknown_source",
+    )
 
 
 class CompanyRow(Base):
@@ -184,6 +203,7 @@ class RunCompanyRow(Base):
     __tablename__ = "run_companies"
     __table_args__ = (
         CheckConstraint(_QUALIFICATION, name="ck_run_companies_qualification"),
+        CheckConstraint(_IDENTITY, name="ck_run_companies_identity_status"),
         CheckConstraint(
             "score_earned >= 0 AND score_applicable >= 0 AND score_earned <= score_applicable",
             name="ck_run_companies_score",
@@ -206,6 +226,11 @@ class RunCompanyRow(Base):
     component_scores: Mapped[dict[str, int]] = mapped_column(JSONB)
     explanation: Mapped[str] = mapped_column(Text)
     product_relevance_summary: Mapped[str] = mapped_column(Text)
+    identity_status: Mapped[str] = mapped_column(
+        String(32),
+        default="confirmed",
+        server_default="confirmed",
+    )
 
 
 class EvidenceRow(Base):
@@ -397,3 +422,52 @@ class CheckpointRow(Base):
     node_name: Mapped[str] = mapped_column(String(80))
     sequence: Mapped[int] = mapped_column(Integer)
     state: Mapped[dict[str, str]] = mapped_column(JSONB)
+
+
+class DiscoveryRecordRow(Base):
+    """A publisher or named lead that is not yet a confirmed company."""
+
+    __tablename__ = "discovery_records"
+    __table_args__ = (
+        CheckConstraint(_SOURCE_CLASS, name="ck_discovery_records_source_class"),
+        CheckConstraint(_DISCOVERY_OUTCOME, name="ck_discovery_records_outcome"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("research_runs.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    source_url: Mapped[str] = mapped_column(Text)
+    publisher_domain: Mapped[str] = mapped_column(String(253))
+    source_class: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(Text)
+    lead_name: Mapped[str | None] = mapped_column(Text)
+    outcome: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str] = mapped_column(Text)
+
+
+class FetchAttemptRow(Base):
+    """A sanitized page-retrieval failure. Headers and bodies are not stored."""
+
+    __tablename__ = "fetch_attempts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("research_runs.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    company_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("companies.id", ondelete="RESTRICT"),
+    )
+    url: Mapped[str] = mapped_column(Text)
+    error_category: Mapped[str] = mapped_column(String(80))
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    robots_outcome: Mapped[str] = mapped_column(String(32))
+    redirect_outcome: Mapped[str] = mapped_column(String(32))
+    attempt_count: Mapped[int] = mapped_column(Integer)
+    elapsed_ms: Mapped[int] = mapped_column(Integer)
+    retryable: Mapped[bool] = mapped_column(Boolean)

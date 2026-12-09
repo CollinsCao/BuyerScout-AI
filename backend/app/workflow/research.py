@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from app.domain.contracts import (
     IndustryPack,
     ProductInput,
     SearchPlan,
+    SearchQuery,
 )
 from app.domain.targeting import generate_targeting
 from app.persistence.records import (
@@ -60,6 +62,7 @@ from app.workflow.extraction import (
     facts_are_supported,
     provider_urls,
 )
+from app.workflow.fetch_diagnostics import diagnose_fetch_failure
 from app.workflow.live_facts import (
     apply_cross_page_conflicts,
     supporting_text,
@@ -75,6 +78,7 @@ from app.workflow.scoring import (
     rank_companies,
     score_company,
 )
+from app.workflow.sources import classify_source, extract_leads, normalize_query
 
 os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
@@ -145,6 +149,18 @@ class _PendingClaim:
 
 
 @dataclass
+class _FetchFailure:
+    url: str
+    error_category: str
+    http_status: int | None
+    robots_outcome: str
+    redirect_outcome: str
+    attempt_count: int
+    elapsed_ms: int
+    retryable: bool
+
+
+@dataclass
 class _Company:
     key: str
     domain: str | None
@@ -158,6 +174,8 @@ class _Company:
     company_id: UUID | None = None
     score: CompanyScore | None = None
     roles: list[str] = field(default_factory=list)
+    identity_status: Literal["provisional", "confirmed"] = "provisional"
+    fetch_failures: list[_FetchFailure] = field(default_factory=list)
 
 
 @dataclass
@@ -168,8 +186,12 @@ class _Workflow:
     sessions: SessionOpener
     now: datetime
     run_id: UUID
-    queries: list[str] = field(default_factory=list)
+    queries: list[SearchQuery] = field(default_factory=list)
     cursor: int = 0
+    sequence: int = 0
+    source_classes: dict[str, str] = field(default_factory=dict)
+    discovery_count: int = 0
+    fetch_failure_count: int = 0
     iteration: int = 0
     new_domains: int = 0
     qualified_count: int = 0
@@ -250,7 +272,8 @@ class _Workflow:
             return {}
         if self.plan is None:
             return self._stop("provider_failure")
-        self.queries = [query.text for query in self.plan.queries]
+        self.queries = list(self.plan.queries)
+        self._checkpoint("plan_queries")
         return {}
 
     async def search(self, state: ResearchState) -> ResearchState:
@@ -269,17 +292,21 @@ class _Workflow:
         self.batch = []
         try:
             timeout = _bounded_timeout(self.run, self.run.request_policy.read_timeout_seconds)
-            response = await self.run.search(_search_request(query, self.run, timeout))
+            response = await self.run.search(_search_request(query.text, self.run, timeout))
         except ProviderError as exc:
             return self._fail(exc)
-        self.executed_queries.append(query)
+        self.executed_queries.append(query.text)
         with self.sessions.transaction() as store:
             query_id = store.add_search_query(
                 run_id=self.run_id,
                 iteration=self.iteration,
-                query_text=query,
+                query_text=query.text,
+                intent=query.intent,
+                rationale=query.rationale,
             )
             for result in response.results:
+                source_class, reason = classify_source(result.title, result.snippet)
+                self.source_classes[result.url] = source_class
                 store.add_search_result(
                     query_id=query_id,
                     title=result.title,
@@ -288,8 +315,13 @@ class _Workflow:
                     rank=result.rank,
                     provider=result.provider,
                     retrieved_at=result.retrieved_at,
+                    source_class=source_class,
                 )
+                if source_class in {"discovery_source", "contextual_source", "irrelevant_source"}:
+                    self._record_discovery(store, result, source_class, reason)
         self.batch = list(response.results)
+        self._refine_queries()
+        self._checkpoint("search")
         return {}
 
     async def extract_candidates(self, state: ResearchState) -> ResearchState:
@@ -328,8 +360,12 @@ class _Workflow:
         known = {company.key: company for company in self.companies}
         limit = self.run.budget.limits.max_discovered_companies
         for result in self.candidates:
+            source_class = self.source_classes.get(result.url, "unknown_source")
+            if source_class in {"discovery_source", "contextual_source", "irrelevant_source"}:
+                self._note(self.discarded, f"publisher is not a buyer candidate: {result.url}")
+                continue
             domain = registrable_domain(host_of(result.url) or "")
-            key = company_key(domain, result.title if domain is None else "", result.url)
+            key = company_key(domain, "", result.url)
             company = known.get(key)
             if company is None:
                 if len(self.companies) >= limit:
@@ -338,7 +374,7 @@ class _Workflow:
                 company = _Company(
                     key=key,
                     domain=domain,
-                    name=result.title[:300],
+                    name=domain or "Unconfirmed organization",
                 )
                 self.companies.append(company)
                 known[key] = company
@@ -358,16 +394,29 @@ class _Workflow:
                 continue
             fetched = {page.url for page in company.pages}
             remaining = [url for url in company.urls if url not in fetched]
-            for url in remaining[:page_limit]:
+            successes = 0
+            for url in remaining:
+                if successes >= page_limit:
+                    break
                 if self.run.remaining_seconds() <= 0:
                     return self._stop("budget_exhausted")
+                before = self.run.budget.attempted["fetch"]
+                started = time.perf_counter()
                 try:
                     response = await self.run.fetch(url)
                 except ProviderError as exc:
                     if exc.code == "budget_exhausted":
                         return self._fail(exc)
+                    self._record_fetch_failure(
+                        company,
+                        url,
+                        exc,
+                        attempt_count=max(1, self.run.budget.attempted["fetch"] - before),
+                        elapsed_ms=int((time.perf_counter() - started) * 1000),
+                    )
                     self._note(self.errors, f"{exc.code}: {url}")
                     continue
+                successes += 1
                 content = response.content
                 company.page_texts.append(content)
                 company.pages.append(
@@ -430,6 +479,7 @@ class _Workflow:
             company.page_texts.clear()
             if merged.canonical_name:
                 company.name = merged.canonical_name
+                company.identity_status = "confirmed"
         return {}
 
     async def verify_evidence(self, state: ResearchState) -> ResearchState:
@@ -559,6 +609,7 @@ class _Workflow:
                 usage=self._usage_snapshot(),
             )
         self.status = stored.status
+        self._checkpoint("persist_results")
         return {"stop_reason": stored.stop_reason or reason}
 
     def _persist_company(
@@ -674,8 +725,22 @@ class _Workflow:
                     product_relevance_summary=(
                         f"product_relevance={company.score.components['product_relevance']}"
                     ),
+                    identity_status=company.identity_status,
                 )
             )
+            for failure in company.fetch_failures:
+                store.add_fetch_attempt(
+                    run_id=self.run_id,
+                    company_id=company.company_id,
+                    url=failure.url,
+                    error_category=failure.error_category,
+                    http_status=failure.http_status,
+                    robots_outcome=failure.robots_outcome,
+                    redirect_outcome=failure.redirect_outcome,
+                    attempt_count=failure.attempt_count,
+                    elapsed_ms=failure.elapsed_ms,
+                    retryable=failure.retryable,
+                )
 
     def _fail(self, exc: ProviderError) -> ResearchState:
         self._note(self.errors, exc.code)
@@ -706,7 +771,112 @@ class _Workflow:
             usage["search_reported_credits"] = self.run.reported_units["search"]
         if "fetch" in self.run.reported_units:
             usage["fetch_reported_credits"] = self.run.reported_units["fetch"]
+        usage["discovery_records"] = self.discovery_count
+        usage["fetch_failures"] = self.fetch_failure_count
+        usage["provisional_companies"] = sum(
+            1 for company in self.companies if company.identity_status == "provisional"
+        )
         return usage
+
+    def _record_discovery(
+        self,
+        store: ResearchStore,
+        result: SearchResult,
+        source_class: str,
+        reason: str,
+    ) -> None:
+        leads = extract_leads(result.title, result.snippet)
+        domain = registrable_domain(host_of(result.url) or "") or ""
+        note = reason if not leads else f"{reason}; lead: {leads[0]}"
+        store.add_discovery_record(
+            run_id=self.run_id,
+            source_url=result.url,
+            publisher_domain=domain or "unknown",
+            source_class=source_class,
+            title=result.title,
+            lead_name=leads[0] if leads else None,
+            outcome="unresolved" if leads else "rejected",
+            note=note,
+        )
+        self.discovery_count += 1
+
+    def _refine_queries(self) -> None:
+        """Queue one named-lead search when this batch found no buyer website."""
+        executed = {normalize_query(text) for text in self.executed_queries}
+        buyer_found = any(
+            self.source_classes.get(result.url) in {"potential_buyer_website", "unknown_source"}
+            for result in self.batch
+        )
+        if not buyer_found:
+            leads: list[str] = []
+            for result in self.batch:
+                leads.extend(extract_leads(result.title, result.snippet))
+            remaining = (
+                self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"]
+            )
+            for lead in leads:
+                text = f"{lead} official website"
+                folded = normalize_query(text)
+                if folded in executed or any(
+                    normalize_query(item.text) == folded for item in self.queries
+                ):
+                    continue
+                if remaining <= 0 or self.cursor >= self.run.budget.limits.max_iterations:
+                    break
+                self.queries.insert(
+                    self.cursor,
+                    SearchQuery(
+                        text=text[:300],
+                        purpose="buyer_discovery",
+                        intent="lead_resolution",
+                        rationale=f"Named in a discovery source: {lead}"[:300],
+                    ),
+                )
+                break
+        while self.cursor < len(self.queries):
+            if normalize_query(self.queries[self.cursor].text) not in executed:
+                break
+            self.cursor += 1
+
+    def _record_fetch_failure(
+        self,
+        company: _Company,
+        url: str,
+        exc: ProviderError,
+        *,
+        attempt_count: int,
+        elapsed_ms: int,
+    ) -> None:
+        diagnostic = diagnose_fetch_failure(exc)
+        self.fetch_failure_count += 1
+        company.fetch_failures.append(
+            _FetchFailure(
+                url=url,
+                error_category=diagnostic.error_category,
+                http_status=diagnostic.http_status,
+                robots_outcome=diagnostic.robots_outcome,
+                redirect_outcome=diagnostic.redirect_outcome,
+                attempt_count=attempt_count,
+                elapsed_ms=max(0, elapsed_ms),
+                retryable=diagnostic.retryable,
+            )
+        )
+
+    def _checkpoint(self, node_name: str) -> None:
+        self.sequence += 1
+        state = {
+            "iteration": str(self.iteration),
+            "queries": str(len(self.executed_queries)),
+            "companies": str(len(self.companies)),
+            "discoveries": str(self.discovery_count),
+        }
+        with self.sessions.transaction() as store:
+            store.add_checkpoint(
+                run_id=self.run_id,
+                node_name=node_name,
+                sequence=self.sequence,
+                state=state,
+            )
 
     def _report(self, stage: str) -> None:
         if self.on_progress is None:
@@ -766,9 +936,9 @@ async def run_research(
                     industry_id=pack.id,
                     industry_pack_version=pack.version,
                     industry_pack_hash=pack.content_hash,
-                status="running",
-                provider_mode=_stored_mode(run.mode),
-                input_payload={
+                    status="running",
+                    provider_mode=_stored_mode(run.mode),
+                    input_payload={
                         "industry_id": product.industry_id,
                         "product_description": product.product_description[:500],
                         "buyer_categories": ",".join(product.buyer_categories),
@@ -1139,7 +1309,9 @@ def _persisted_count(companies: list[_Company]) -> int:
     return sum(1 for company in companies if company.company_id is not None)
 
 
-def _status(reason: str, persisted: int, errors: int = 0) -> Literal[
+def _status(
+    reason: str, persisted: int, errors: int = 0
+) -> Literal[
     "completed",
     "completed_partial",
     "failed",

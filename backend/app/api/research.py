@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
@@ -142,9 +142,7 @@ class CreateResearchRun(BaseModel):
     product_description: str = Field(min_length=1, max_length=5000)
     target_geography: GeographicConstraint
     buyer_categories: list[str] = Field(default_factory=list, max_length=20)
-    company_characteristics: CompanyCharacteristics = Field(
-        default_factory=CompanyCharacteristics
-    )
+    company_characteristics: CompanyCharacteristics = Field(default_factory=CompanyCharacteristics)
     limits: ResearchLimits | None = None
 
 
@@ -190,6 +188,8 @@ class ResearchRunStatus(BaseModel):
     provider_mode: ProviderModeName
     fixture_notice: str
     progress: ResearchProgress
+    queries: list[QueryView] = Field(default_factory=list)
+    discovery_records: list[DiscoveryView] = Field(default_factory=list)
 
 
 class ResearchRunList(BaseModel):
@@ -200,6 +200,46 @@ class ResearchRunList(BaseModel):
     runs: list[ResearchRunStatus]
     limit: int
     offset: int
+
+
+class QueryView(BaseModel):
+    """One executed search, including why it was chosen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    iteration: int
+    text: str
+    intent: str
+    rationale: str
+
+
+class DiscoveryView(BaseModel):
+    """A publisher or named lead that is not presented as a confirmed company."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_url: str
+    publisher_domain: str
+    source_class: str
+    title: str
+    lead_name: str | None
+    outcome: str
+    note: str
+
+
+class FetchFailureView(BaseModel):
+    """A sanitized page-retrieval failure."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    error_category: str
+    http_status: int | None
+    robots_outcome: str
+    redirect_outcome: str
+    attempt_count: int
+    elapsed_ms: int
+    retryable: bool
 
 
 class EvidenceView(BaseModel):
@@ -256,6 +296,8 @@ class CompanyResult(BaseModel):
     claims: list[ClaimView]
     provider_mode: ProviderModeName
     fixture_notice: str
+    identity_status: str = "confirmed"
+    fetch_failures: list[FetchFailureView] = Field(default_factory=list)
 
 
 class CompanyPage(BaseModel):
@@ -453,9 +495,7 @@ def list_companies(
             run = _require_run(store, run_id)
             ranked = _ranked(store, run_id)
             page = ranked[offset : offset + limit]
-            companies = [
-                _company_from_loaded(item, run.provider_mode) for item in page
-            ]
+            companies = [_company_from_loaded(item, run.provider_mode) for item in page]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     return CompanyPage(companies=companies, limit=limit, offset=offset)
@@ -501,9 +541,7 @@ def export_csv(run_id: UUID, request: Request) -> Response:
                     "csv export is available after the run completes",
                     run_id=run_id,
                 )
-            rows = [
-                _csv_row(item, run_id, run.provider_mode) for item in _ranked(store, run_id)
-            ]
+            rows = [_csv_row(item, run_id, run.provider_mode) for item in _ranked(store, run_id)]
     except SQLAlchemyError as exc:
         raise _database_error() from exc
     filename = f"research-run-{run_id}.csv"
@@ -530,6 +568,8 @@ class _Loaded:
     evidence: list[EvidenceView]
     signals: list[SignalView]
     claims: list[ClaimView]
+    identity_status: str = "confirmed"
+    fetch_failures: list[FetchFailureView] = field(default_factory=list)
 
 
 async def _execute(
@@ -642,9 +682,7 @@ def _insert_run(
             "country": body.target_geography.country,
         },
         budgets={
-            name: value
-            for name, value in limits.model_dump().items()
-            if isinstance(value, int)
+            name: value for name, value in limits.model_dump().items() if isinstance(value, int)
         },
         idempotency_key=key,
         request_hash=digest if key is not None else None,
@@ -674,9 +712,7 @@ def _product(body: CreateResearchRun, pack: IndustryPack) -> ProductInput:
     categories = list(body.buyer_categories)
     if categories:
         unknown = [
-            item
-            for item in categories
-            if item not in roles or not roles[item].buyer_compatible
+            item for item in categories if item not in roles or not roles[item].buyer_compatible
         ]
         if unknown:
             raise APIError(
@@ -800,6 +836,9 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
         "fetch_failed",
         "llm_failed",
         "procurement_failed",
+        "discovery_records",
+        "fetch_failures",
+        "provisional_companies",
     )
     provider = {key: usage[key] for key in tracked if key in usage}
     for key in ("search", "fetch", "procurement", "llm"):
@@ -827,6 +866,22 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
             qualified_companies=counts["qualified_companies"],
             provider_usage=provider,
         ),
+        queries=[
+            QueryView(iteration=iteration, text=text, intent=intent, rationale=rationale)
+            for iteration, text, intent, rationale in store.list_search_query_details(run.id)
+        ],
+        discovery_records=[
+            DiscoveryView(
+                source_url=row.source_url,
+                publisher_domain=row.publisher_domain,
+                source_class=row.source_class,
+                title=row.title,
+                lead_name=row.lead_name,
+                outcome=row.outcome,
+                note=row.note,
+            )
+            for row in store.list_discovery_records(run.id)
+        ],
     )
 
 
@@ -836,9 +891,7 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
         company = store.get_company(item.company_id)
         if company is None:
             continue
-        roles = [
-            role.role for role in store.list_roles(run_id=run_id, company_id=item.company_id)
-        ]
+        roles = [role.role for role in store.list_roles(run_id=run_id, company_id=item.company_id)]
         evidence = [
             EvidenceView(
                 url=row.url,
@@ -877,6 +930,20 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
                 evidence=evidence,
                 signals=signals,
                 claims=claims,
+                identity_status=item.identity_status,
+                fetch_failures=[
+                    FetchFailureView(
+                        url=attempt.url,
+                        error_category=attempt.error_category,
+                        http_status=attempt.http_status,
+                        robots_outcome=attempt.robots_outcome,
+                        redirect_outcome=attempt.redirect_outcome,
+                        attempt_count=attempt.attempt_count,
+                        elapsed_ms=attempt.elapsed_ms,
+                        retryable=attempt.retryable,
+                    )
+                    for attempt in store.list_fetch_attempts(run_id, item.company_id)
+                ],
             )
         )
     qualified = [item for item in loaded if item.qualification == "qualified"]
@@ -913,6 +980,8 @@ def _company_from_loaded(item: _Loaded, mode: str) -> CompanyResult:
         claims=item.claims,
         provider_mode=_stored_provider_mode(mode),
         fixture_notice=_notice_for(mode),
+        identity_status=item.identity_status,
+        fetch_failures=item.fetch_failures,
     )
 
 

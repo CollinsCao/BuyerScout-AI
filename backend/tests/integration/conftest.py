@@ -50,6 +50,7 @@ def store_factory(engine: Engine) -> Iterator[object]:
         connection.execute(
             text(
                 "TRUNCATE TABLE "
+                "fetch_attempts, discovery_records, "
                 "role_evidence, claim_evidence, buying_signals, company_roles, "
                 "public_contacts, claims, evidence, run_companies, search_results, "
                 "search_queries, checkpoints, ideal_customer_profiles, product_profiles, "

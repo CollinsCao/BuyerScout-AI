@@ -30,6 +30,8 @@ EXPECTED_TABLES = (
     "claims",
     "companies",
     "company_roles",
+    "discovery_records",
+    "fetch_attempts",
     "evidence",
     "ideal_customer_profiles",
     "product_profiles",

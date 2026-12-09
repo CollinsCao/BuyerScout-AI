@@ -270,6 +270,7 @@ class NewRunCompany(BaseModel):
     component_scores: dict[str, int] = Field(default_factory=dict)
     explanation: str = Field(default="", max_length=4000)
     product_relevance_summary: str = Field(default="", max_length=2000)
+    identity_status: Literal["provisional", "confirmed"] = "confirmed"
 
     @field_validator("component_scores")
     @classmethod

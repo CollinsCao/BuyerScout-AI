@@ -59,7 +59,7 @@ class _Ping(BaseModel):
 def smoke_limits() -> BudgetLimits:
     """Ceilings for one small research smoke. They are below the ordinary table."""
     return BudgetLimits(
-        max_iterations=1,
+        max_iterations=2,
         target_qualified=2,
         max_discovered_companies=3,
         max_search_queries=2,

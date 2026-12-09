@@ -188,7 +188,7 @@ async def test_create_returns_before_the_offline_demo_finishes(
     assert created.json()["status"] == "queued"
     assert run_id != second_id
     assert status["status"] == "completed"
-    assert status["stop_reason"] == "no_new_domains"
+    assert status["stop_reason"] == "iterations_exhausted"
     assert "This shortlist is the offline demonstration catalog" in str(status["fixture_notice"])
     assert "not real buyers" in str(status["fixture_notice"])
     assert "This shortlist is the offline demonstration catalog" in str(
