@@ -296,7 +296,7 @@ class CompanyResult(BaseModel):
     claims: list[ClaimView]
     provider_mode: ProviderModeName
     fixture_notice: str
-    identity_status: str = "confirmed"
+    identity_status: str = "provisional"
     fetch_failures: list[FetchFailureView] = Field(default_factory=list)
 
 
@@ -568,7 +568,7 @@ class _Loaded:
     evidence: list[EvidenceView]
     signals: list[SignalView]
     claims: list[ClaimView]
-    identity_status: str = "confirmed"
+    identity_status: str = "provisional"
     fetch_failures: list[FetchFailureView] = field(default_factory=list)
 
 

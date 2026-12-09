@@ -150,6 +150,14 @@ def test_competitor_only_is_rejected_and_a_snippet_cannot_verify() -> None:
     assert "verifying evidence is missing" in snippet.failed_gates
 
 
+def test_identity_and_source_class_cannot_change_a_score() -> None:
+    """The scorer has no identity or source-class input, so neither can award points."""
+    names = set(CompanyScoreInput.__dataclass_fields__)
+    assert "identity_status" not in names
+    assert "source_class" not in names
+    assert _pack().scoring.qualification_threshold == 60
+
+
 def test_rank_breaks_ties_by_domain() -> None:
     class Item:
         def __init__(self, name: str, earned: int, applicable: int) -> None:

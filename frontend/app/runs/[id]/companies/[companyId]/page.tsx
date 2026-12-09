@@ -83,6 +83,11 @@ function CompanyPage() {
                 Provisional identity. The name is not confirmed by a retrieved company page.
               </p>
             ) : null}
+            {company.identity_status === "legacy_unknown" ? (
+              <p className="text-sm text-[#5c6b78]">
+                Historical identity. The stored name is not supported by a retrieved page.
+              </p>
+            ) : null}
             {(company.fetch_failures ?? []).length > 0 ? (
               <section className="rounded-lg border border-[#d7dee6] bg-white px-4 py-4">
                 <h2 className="font-medium">Page retrieval</h2>

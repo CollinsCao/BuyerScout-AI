@@ -43,6 +43,9 @@ export function CompanyTable({
                 <div className="text-xs text-[#5c6b78]">
                   {company.canonical_domain ?? "No domain"}
                   {company.identity_status === "provisional" ? " · Provisional identity" : ""}
+                  {company.identity_status === "legacy_unknown"
+                    ? " · Historical identity not confirmed"
+                    : ""}
                 </div>
               </td>
               <td className="px-4 py-3 text-[#31404d]">

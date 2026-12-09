@@ -93,7 +93,7 @@ export type Company = {
   claims: Claim[];
   provider_mode: ProviderMode;
   fixture_notice: string;
-  identity_status?: "provisional" | "confirmed";
+  identity_status?: "provisional" | "confirmed" | "legacy_unknown";
   fetch_failures?: FetchFailure[];
 };
 

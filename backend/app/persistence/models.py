@@ -37,7 +37,7 @@ _CLAIM_TYPE = (
 _CLAIM_STATUS = "status IN ('verified', 'inferred', 'unverified', 'contradicted')"
 _ROLE_STATUS = "status IN ('verified', 'inferred')"
 _QUALIFICATION = "qualification IN ('qualified', 'unqualified', 'rejected')"
-_IDENTITY = "identity_status IN ('provisional', 'confirmed')"
+_IDENTITY = "identity_status IN ('provisional', 'confirmed', 'legacy_unknown')"
 _SOURCE_CLASS = (
     "source_class IN ('potential_buyer_website', 'discovery_source', 'contextual_source', "
     "'irrelevant_source', 'unknown_source')"
@@ -228,8 +228,8 @@ class RunCompanyRow(Base):
     product_relevance_summary: Mapped[str] = mapped_column(Text)
     identity_status: Mapped[str] = mapped_column(
         String(32),
-        default="confirmed",
-        server_default="confirmed",
+        default="provisional",
+        server_default="provisional",
     )
 
 
