@@ -218,6 +218,8 @@ class SearchQuery(BaseModel):
 
     text: str = Field(min_length=1, max_length=300)
     purpose: Literal["buyer_discovery", "competitor_research"]
+    intent: str = Field(default="role_search", min_length=1, max_length=80)
+    rationale: str = Field(default="", max_length=300)
 
 
 class SearchPlan(BaseModel):
@@ -289,6 +291,8 @@ class QueryTemplate(BaseModel):
 
     purpose: Literal["buyer_discovery", "competitor_research"]
     text: str = Field(min_length=1, max_length=300)
+    intent: str = Field(default="role_search", min_length=1, max_length=80)
+    rationale: str = Field(default="", max_length=300)
 
     @field_validator("text")
     @classmethod

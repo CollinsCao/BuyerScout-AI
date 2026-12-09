@@ -29,7 +29,7 @@ def test_home_appliances_pack_loads_and_hashes_stably() -> None:
     second = load_industry_pack(directory / "home_appliances.yaml")
 
     assert first.id == "home_appliances"
-    assert first.version == 1
+    assert first.version == 2
     assert first.content_hash == second.content_hash
     assert len(first.content_hash) == 64
     categories = {category.id for category in first.product_categories}

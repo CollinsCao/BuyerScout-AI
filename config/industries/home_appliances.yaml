@@ -1,6 +1,6 @@
 id: home_appliances
 display_name: Home Appliances and Commercial Kitchen Equipment
-version: 1
+version: 2
 product_categories:
   - id: residential_dishwashers
     label: Residential dishwashers
@@ -104,8 +104,36 @@ terminology:
 search:
   query_templates:
     - purpose: buyer_discovery
+      intent: official_company
+      rationale: An organization website is more useful than a market summary.
+      text: "{product} company {geography}"
+    - purpose: buyer_discovery
+      intent: wholesale_catalog
+      rationale: A wholesale catalog identifies an organization that buys for resale.
+      text: "{product} wholesale catalog {geography}"
+    - purpose: buyer_discovery
+      intent: dealer_network
+      rationale: Dealer and distribution networks name commercial organizations.
+      text: "{product} dealer distributor network {geography}"
+    - purpose: buyer_discovery
+      intent: private_label
+      rationale: Private-label and OEM pages identify sourcing buyers.
+      text: "{product} private label OEM sourcing {geography}"
+    - purpose: buyer_discovery
+      intent: supplier_partnership
+      rationale: Supplier and vendor pages identify purchasing relationships.
+      text: "{product} supplier vendor partnership {geography}"
+    - purpose: buyer_discovery
+      intent: purchasing_organization
+      rationale: A purchasing organization buys for more than one location.
+      text: "{product} purchasing organization {geography}"
+    - purpose: buyer_discovery
+      intent: role_search
+      rationale: Role language finds the buyer types the operator requested.
       text: "{product} {role} {geography}"
     - purpose: competitor_research
+      intent: competitor_research
+      rationale: Separate a manufacturer that sells a competing product.
       text: "{product} competitor manufacturer {geography}"
   negative_keywords:
     - careers
