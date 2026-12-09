@@ -99,5 +99,6 @@ export function formatWhen(value: string | null): string {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "UTC",
   }).format(parsed);
 }

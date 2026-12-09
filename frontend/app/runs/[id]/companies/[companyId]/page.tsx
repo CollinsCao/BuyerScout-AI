@@ -78,6 +78,27 @@ function CompanyPage() {
               </div>
             </div>
             <FixtureNotice text={company.fixture_notice} />
+            {company.identity_status === "provisional" ? (
+              <p className="text-sm text-[#5c6b78]">
+                Provisional identity. The name is not confirmed by a retrieved company page.
+              </p>
+            ) : null}
+            {(company.fetch_failures ?? []).length > 0 ? (
+              <section className="rounded-lg border border-[#d7dee6] bg-white px-4 py-4">
+                <h2 className="font-medium">Page retrieval</h2>
+                <ul className="mt-2 space-y-2 text-sm text-[#31404d]">
+                  {company.fetch_failures?.map((failure) => (
+                    <li key={failure.url}>
+                      {failure.error_category}
+                      {failure.http_status ? ` HTTP ${failure.http_status}` : ""} · robots{" "}
+                      {failure.robots_outcome} · redirect {failure.redirect_outcome} ·{" "}
+                      {failure.attempt_count} attempt{failure.attempt_count === 1 ? "" : "s"} ·{" "}
+                      {failure.elapsed_ms} ms
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {company.qualification_reasons.length > 0 ? (
               <section className="rounded-lg border border-[#ead9b8] bg-[#fbf6ee] px-4 py-4">
                 <h2 className="text-sm font-medium text-[#6b4e22]">Qualification gates</h2>

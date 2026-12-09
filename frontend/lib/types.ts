@@ -23,6 +23,36 @@ export type ResearchRun = {
   provider_mode: ProviderMode;
   fixture_notice: string;
   progress: ResearchProgress;
+  queries?: SearchQueryRecord[];
+  discovery_records?: DiscoveryRecord[];
+};
+
+export type SearchQueryRecord = {
+  iteration: number;
+  text: string;
+  intent: string;
+  rationale: string;
+};
+
+export type DiscoveryRecord = {
+  source_url: string;
+  publisher_domain: string;
+  source_class: string;
+  title: string;
+  lead_name: string | null;
+  outcome: string;
+  note: string;
+};
+
+export type FetchFailure = {
+  url: string;
+  error_category: string;
+  http_status: number | null;
+  robots_outcome: string;
+  redirect_outcome: string;
+  attempt_count: number;
+  elapsed_ms: number;
+  retryable: boolean;
 };
 
 export type Evidence = {
@@ -63,6 +93,8 @@ export type Company = {
   claims: Claim[];
   provider_mode: ProviderMode;
   fixture_notice: string;
+  identity_status?: "provisional" | "confirmed";
+  fetch_failures?: FetchFailure[];
 };
 
 export type ProviderMode = "fake" | "demo" | "live";

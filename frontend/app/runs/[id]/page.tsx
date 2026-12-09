@@ -219,8 +219,30 @@ function RunPage() {
             {progress.provider_usage.search_reported_credits !== undefined
               ? `, search credits ${progress.provider_usage.search_reported_credits}`
               : ""}
+            {progress.provider_usage.fetch_failures !== undefined
+              ? `, fetch failures ${progress.provider_usage.fetch_failures}`
+              : ""}
             . Dollar cost is not estimated.
           </p>
+        ) : null}
+        {(run?.queries ?? []).length > 0 ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Executed searches</h2>
+              <p className="text-sm text-[#5c6b78]">Intent and rationale are stored with each query.</p>
+            </div>
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.queries?.map((query) => (
+                <li key={`${query.iteration}-${query.text}`} className="px-4 py-3 text-sm">
+                  <p className="font-medium">
+                    Iteration {query.iteration} · {query.intent}
+                  </p>
+                  <p className="text-[#31404d]">{query.text}</p>
+                  {query.rationale ? <p className="text-[#5c6b78]">{query.rationale}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
         {run && isTerminal(run.status) && researched > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -287,6 +309,29 @@ function RunPage() {
             </p>
           ) : (
             <CompanyTable runId={runId} companies={held} showReasons />
+          )}
+        </section>
+        <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+          <div className="border-b border-[#e1e7ed] px-4 py-4">
+            <h2 className="font-medium">Discovery sources</h2>
+            <p className="text-sm text-[#5c6b78]">
+              Directories, trade-data pages, and reports stay here. They are not verified buyers.
+            </p>
+          </div>
+          {(run?.discovery_records ?? []).length === 0 ? (
+            <p className="px-4 py-8 text-sm text-[#5c6b78]">No discovery sources recorded.</p>
+          ) : (
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.discovery_records?.map((record) => (
+                <li key={`${record.source_url}-${record.lead_name ?? ""}`} className="px-4 py-3 text-sm">
+                  <p className="font-medium">{record.title}</p>
+                  <p className="text-[#5c6b78]">
+                    {record.source_class} · {record.publisher_domain} · {record.outcome}
+                    {record.lead_name ? ` · lead ${record.lead_name}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>
