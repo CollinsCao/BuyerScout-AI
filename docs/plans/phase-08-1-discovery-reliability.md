@@ -8,11 +8,12 @@ Run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` is `LIVE_RESEARCH_PARTIAL` and `ZERO_
 
 ## Changes
 
-- The home-appliances pack, version 2, adds commercial query intents. The planner ranks and deduplicates them without hardcoded buyers.
-- Source classification separates a publisher from a provisional buyer. Named leads require an explicit label and can spend one budgeted search.
-- Iteration feedback is deterministic. The smoke ceiling is two iterations and two searches. Ordinary ceilings are unchanged.
-- Fetch failures persist sanitized diagnostics. Website denial is distinct from provider authentication. Protections on SSRF, pinning, redirects, size, and robots stay in place.
-- Checkpoints now store ids and counts after planning, search, and the terminal save.
+- The home-appliances pack, version 2, adds commercial query intents. The planner ranks and deduplicates them without hardcoded buyers. After each batch, deterministic feedback selects the next unused intent from what the batch returned.
+- Source classification separates a publisher from a provisional buyer. A supported organization name can spend one budgeted search. Explicit labels still work. Instruction text and an unsupported name do not create a company.
+- The smoke ceiling is two iterations and two searches. Ordinary ceilings are unchanged.
+- Fetch failures persist sanitized diagnostics. A failed attempt consumes budget and does not open another page when the distinct-URL ceiling is reached. Website denial is distinct from provider authentication. Protections on SSRF, pinning, redirects, size, and robots stay in place.
+- Checkpoints store ids and counts after planning, search, and the terminal save. They do not resume a run.
+- Migration `0005_historical_identity` marks older confirmed rows `legacy_unknown` unless a stored page excerpt contains the canonical name. Scores, evidence, qualification, and run outcomes stay in place.
 - The dashboard formats timestamps in UTC, shows discovery records, provisional identity, and sanitized fetch failures. CORS stays an explicit origin.
 
 ## Remaining limits
@@ -26,13 +27,19 @@ The next controlled run uses the same residential-dishwasher request and the smo
 - 2 Tavily searches
 - 2 results per query
 - 8 Anthropic attempts
-- 1 successful fetched page per company
+- 1 distinct page URL per company
+- 3 fetch attempts in total (`1 page URL × 3 discovered companies`)
+- 2 attempts per operation, including a retry of the same URL
+- 2 redirect hops, each charged as a fetch attempt
+- one cached robots.txt request per origin, inside the page attempt, not a second company page
 - 2 iterations
 - 120-second cooperative deadline
 - Firecrawl and SAM.gov disabled
 - no seeded buyers
 - qualification threshold 60
 - verified U.S. commercial presence required
+
+Those ceilings can hold both searches and one company extraction. Planning uses 3 Anthropic calls. Each search uses 1 more. One extraction uses 1 more. Two iterations plus one extraction are 6 calls, inside the 8-call ceiling. This does not promise a qualified buyer.
 
 Command, from `backend/`, only after a separate approval:
 
@@ -42,4 +49,17 @@ UV_PROJECT_ENVIRONMENT=venv uv run python -m app.live_smoke research
 
 Set `BUYERSCOUT_LIVE_MODE=true` and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes` in that process only. Keep demo mode, Firecrawl, and SAM.gov false.
 
-The first query should now be an official-company or other commercial intent rather than only `product role geography`. A market report should remain a discovery record. A named lead can use the second search. A refused page should be stored as a fetch failure, and another public URL may be tried only inside the same fetch budget. None of that promises a qualified buyer. Zero qualified buyers remains a valid result.
+The first query should be an official-company or other commercial intent. A market report should remain a discovery record and move the second query to a different commercial intent. A supported organization name can use the second search. A refused page is stored as a fetch failure. The smoke run does not request a second page URL for that company. None of that promises a qualified buyer. Zero qualified buyers remains a valid result.
+
+## Offline verification on 2026-12-09
+
+Observed on this tree, with PostgreSQL `buyerscout_test` on `127.0.0.1:54334`:
+
+- `uv run ruff check .` passed.
+- `uv run mypy` passed for 52 source files.
+- `uv run pytest -q` passed 277 tests in 5.51s, including `test_historical_identity_migration_preserves_scores_and_outcomes`.
+- Frontend lint, typecheck, and the Next.js 16.5.1 production build passed.
+- Playwright passed 12 tests in 17.2s on desktop Chrome at 1440×900, using port 3019 because port 3000 was taken.
+- `docker compose config --quiet` parsed. Image `buyerscout-phase81-gate:local` answered health 200 and ready 200 with `database: ok`. Live mode and demo mode were false. The container was removed after the check.
+
+Fixture companies are not real buyers. This verification did not call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website.

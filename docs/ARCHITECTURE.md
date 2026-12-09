@@ -163,13 +163,13 @@ LLM task names are fixed: `interpret_product`, `build_icp`, `plan_queries`, `ext
 
 `completed` with zero companies is valid. The workflow must not create filler companies.
 
-After a search, deterministic code may insert one lead-resolution query when the batch names a company and no buyer website was found. The inserted query uses the same search budget. An equivalent query is not repeated. The ordinary ceilings stay 12 searches, 40 LLM calls, 3 iterations, and 600 seconds. The smoke configuration uses its 2-search budget across at most 2 iterations. Refinement does not add an LLM call.
+After a search, deterministic code chooses the next query from what that batch returned. A supported organization name with no buyer website inserts one lead-resolution query. A batch of only market reports, only directories, failed page fetches, or insufficient qualification evidence promotes a different unused commercial intent from the pack and records why. The inserted or promoted query uses the same search budget. An equivalent query is not repeated. The ordinary ceilings stay 12 searches, 40 LLM calls, 3 iterations, and 600 seconds. The smoke configuration uses its 2-search budget across at most 2 iterations. Refinement does not add an LLM call.
 
 ### Source class and identity
 
 A search result is classified from its title and snippet as `potential_buyer_website`, `discovery_source`, `contextual_source`, `irrelevant_source`, or `unknown_source`. The class is not a domain blacklist. A discovery, contextual, or irrelevant publisher is stored as a discovery record. It is not a company. A named lead is stored only when the text uses an explicit label such as `Listed distributor:`. Resolving that lead spends a search. A snippet never verifies a claim.
 
-`unknown_source` and `potential_buyer_website` can become a provisional company. The provisional name is the registrable domain, or `Unconfirmed organization` when there is no domain. The search title is not a verified name. `identity_status` becomes `confirmed` only after a retrieved page supports a canonical name. Rows written before this distinction default to `confirmed` so older runs keep the names they stored.
+`unknown_source` and `potential_buyer_website` can become a provisional company. The provisional name is the registrable domain, or `Unconfirmed organization` when there is no domain. The search title is not a verified name. `identity_status` becomes `confirmed` only after a retrieved page excerpt contains the canonical name. A supported organization name is a multi-word name with a commercial suffix, or an explicit lead label, written in the source text. Instruction text and a single ambiguous token do not name a company. `legacy_unknown` is an older row whose stored name is not supported by a retrieved page. Scores, evidence, qualification, and the run outcome stay as they were.
 
 ## 6. Agent state
 
@@ -278,7 +278,7 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 
 ### Checkpoint
 
-`run_id`, `node_name`, `sequence`, and a JSON state of ids and counts. The research workflow writes one row after planning, after each search, and after the terminal save. Writing is idempotent on `(run_id, sequence)`. Page bodies are not copied into the checkpoint. A run created before this writer has no checkpoint rows. That absence is historical, not a missing company.
+`run_id`, `node_name`, `sequence`, and a JSON state of ids and counts. The research workflow writes one row after planning, after each search, and after the terminal save. Writing is idempotent on `(run_id, sequence)`. Page bodies, credentials, and raw provider payloads are not copied into the checkpoint. These rows do not resume a run. A restart marks an unfinished run failed. A run created before this writer has no checkpoint rows. That absence is historical, not a missing company.
 
 ## 8. Evidence and provenance
 
