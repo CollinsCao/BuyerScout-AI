@@ -158,6 +158,15 @@ def build_report(settings: Settings) -> SmokeReport:
         f"smoke_max_search_queries: {smoke.max_search_queries}",
         f"smoke_max_results_per_query: {smoke.max_results_per_query}",
         f"smoke_max_pages_per_company: {smoke.max_pages_per_company}",
+        "smoke_distinct_page_urls_per_company: 1",
+        (
+            "smoke_fetch_attempt_budget: "
+            f"{smoke.max_pages_per_company * smoke.max_discovered_companies}"
+        ),
+        f"smoke_max_attempts_per_operation: {smoke.max_attempts}",
+        f"smoke_max_redirects: {smoke.max_redirects}",
+        "smoke_robots: one cached request per origin inside the page attempt",
+        "smoke_firecrawl: disabled",
         f"smoke_max_llm_calls: {smoke.max_llm_calls}",
         f"smoke_max_runtime_seconds: {smoke.max_runtime_seconds}",
         f"ordinary_max_search_queries: {ordinary.max_search_queries}",

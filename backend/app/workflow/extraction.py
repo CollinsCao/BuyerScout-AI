@@ -84,11 +84,16 @@ class CompanyExtraction(BaseModel):
 
 
 class CandidateExtraction(BaseModel):
-    """URLs proposed from a search response."""
+    """URLs and organization names proposed from a search response.
+
+    Names are optional. The workflow keeps a name only when the same document
+    supports it. This schema does not assign a score or a qualification.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     urls: list[str] = Field(default_factory=list)
+    organization_names: list[str] = Field(default_factory=list)
 
 
 def urls_in_text(document: str) -> list[str]:

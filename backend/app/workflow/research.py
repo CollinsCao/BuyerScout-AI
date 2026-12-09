@@ -78,12 +78,25 @@ from app.workflow.scoring import (
     rank_companies,
     score_company,
 )
-from app.workflow.sources import classify_source, extract_leads, normalize_query
+from app.workflow.sources import (
+    accept_organization_names,
+    classify_source,
+    extract_leads,
+    normalize_query,
+)
 
 os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 
 _VERIFIED_SOURCES = frozenset({"page_extract", "procurement_notice"})
+_COMMERCIAL_INTENTS = (
+    "wholesale_catalog",
+    "dealer_network",
+    "private_label",
+    "supplier_partnership",
+    "purchasing_organization",
+    "role_search",
+)
 
 
 class ResearchState(TypedDict, total=False):
@@ -126,6 +139,7 @@ class ResearchOutcome:
     errors: list[str]
     discarded: list[str]
     executed_queries: list[str]
+    iteration_feedback: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -176,6 +190,7 @@ class _Company:
     roles: list[str] = field(default_factory=list)
     identity_status: Literal["provisional", "confirmed"] = "provisional"
     fetch_failures: list[_FetchFailure] = field(default_factory=list)
+    attempted_urls: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -207,6 +222,8 @@ class _Workflow:
     plan: SearchPlan | None = None
     batch: list[SearchResult] = field(default_factory=list)
     candidates: list[SearchResult] = field(default_factory=list)
+    batch_leads: list[str] = field(default_factory=list)
+    iteration_feedback: list[dict[str, str]] = field(default_factory=list)
 
     async def interpret_product(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
@@ -320,7 +337,6 @@ class _Workflow:
                 if source_class in {"discovery_source", "contextual_source", "irrelevant_source"}:
                     self._record_discovery(store, result, source_class, reason)
         self.batch = list(response.results)
-        self._refine_queries()
         self._checkpoint("search")
         return {}
 
@@ -340,7 +356,8 @@ class _Workflow:
             )
         except ProviderError as exc:
             return self._fail(exc)
-        proposed = CandidateExtraction.model_validate(completion.payload).urls
+        extraction = CandidateExtraction.model_validate(completion.payload)
+        proposed = extraction.urls
         for url in proposed:
             if url not in returned:
                 self._note(self.discarded, f"rejected url outside provider results: {url}")
@@ -352,6 +369,8 @@ class _Workflow:
                 self._note(self.discarded, f"rejected unsafe url: {url}")
                 continue
             self.candidates.append(by_url[url])
+        self._collect_leads(extraction.organization_names)
+        self._apply_search_feedback()
         return {}
 
     async def resolve_entities(self, state: ResearchState) -> ResearchState:
@@ -393,13 +412,16 @@ class _Workflow:
             if company.score is not None:
                 continue
             fetched = {page.url for page in company.pages}
-            remaining = [url for url in company.urls if url not in fetched]
-            successes = 0
+            attempted = set(company.attempted_urls)
+            remaining = [url for url in company.urls if url not in fetched and url not in attempted]
+            distinct_urls = len(attempted)
             for url in remaining:
-                if successes >= page_limit:
+                if distinct_urls >= page_limit:
                     break
                 if self.run.remaining_seconds() <= 0:
                     return self._stop("budget_exhausted")
+                company.attempted_urls.append(url)
+                distinct_urls += 1
                 before = self.run.budget.attempted["fetch"]
                 started = time.perf_counter()
                 try:
@@ -416,7 +438,6 @@ class _Workflow:
                     )
                     self._note(self.errors, f"{exc.code}: {url}")
                     continue
-                successes += 1
                 content = response.content
                 company.page_texts.append(content)
                 company.pages.append(
@@ -580,6 +601,7 @@ class _Workflow:
             self._persist_company(company, facts, roles)
             if scored.qualification == "qualified":
                 self.qualified_count += 1
+        self._apply_evidence_feedback()
         return {}
 
     async def decide_iteration(self, state: ResearchState) -> ResearchState:
@@ -800,39 +822,187 @@ class _Workflow:
         )
         self.discovery_count += 1
 
-    def _refine_queries(self) -> None:
-        """Queue one named-lead search when this batch found no buyer website."""
-        executed = {normalize_query(text) for text in self.executed_queries}
-        buyer_found = any(
-            self.source_classes.get(result.url) in {"potential_buyer_website", "unknown_source"}
-            for result in self.batch
-        )
-        if not buyer_found:
-            leads: list[str] = []
-            for result in self.batch:
-                leads.extend(extract_leads(result.title, result.snippet))
-            remaining = (
-                self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"]
+    def _collect_leads(self, proposed: list[str]) -> None:
+        """Keep organization names the source text supports. Drop invented names."""
+        leads: list[str] = []
+        for result in self.batch:
+            local = extract_leads(result.title, result.snippet)
+            chosen = accept_organization_names(proposed, f"{result.title}\n{result.snippet}")
+            names = chosen or local
+            for name in names:
+                if name not in leads:
+                    leads.append(name)
+            with self.sessions.transaction() as store:
+                if result.url in self.source_classes and self.source_classes[result.url] in {
+                    "discovery_source",
+                    "contextual_source",
+                    "irrelevant_source",
+                }:
+                    store.set_discovery_lead(
+                        run_id=self.run_id,
+                        source_url=result.url,
+                        lead_name=names[0] if names else None,
+                        outcome="unresolved" if names else "rejected",
+                        note=_lead_note(names),
+                    )
+        for name in proposed:
+            if not accept_organization_names([name], _batch_text(self.batch)):
+                self._note(self.discarded, f"rejected unsupported organization: {name[:80]}")
+        self.batch_leads = leads
+
+    def _apply_search_feedback(self) -> None:
+        """Choose the next query from this batch. This does not call the model again."""
+        classes = [self.source_classes.get(item.url, "unknown_source") for item in self.batch]
+        buyer_found = any(item in {"potential_buyer_website", "unknown_source"} for item in classes)
+        if self.batch_leads and not buyer_found:
+            lead = self.batch_leads[0]
+            self._insert_lead(lead)
+            reason = (
+                f"Named organization {lead} is supported by the discovery text "
+                "and has no resolved website."
             )
-            for lead in leads:
-                text = f"{lead} official website"
-                folded = normalize_query(text)
-                if folded in executed or any(
-                    normalize_query(item.text) == folded for item in self.queries
-                ):
+            self._remember_feedback("named_lead", reason)
+            return
+        if classes and all(item == "contextual_source" for item in classes):
+            reason = (
+                "First results were contextual market reports without a supported "
+                "organization, so the next query uses another commercial intent."
+            )
+            self._promote(
+                ("dealer_network", "wholesale_catalog", "private_label", "supplier_partnership"),
+                reason,
+            )
+            self._remember_feedback("contextual_only", reason)
+            return
+        if classes and all(item == "discovery_source" for item in classes):
+            reason = (
+                "First results were discovery directories without a supported "
+                "organization, so the next query seeks a commercial page."
+            )
+            self._promote(_COMMERCIAL_INTENTS, reason)
+            self._remember_feedback("discovery_directories", reason)
+            return
+        self._skip_executed()
+        self._remember_feedback(
+            "candidates_or_mixed",
+            "The next planned commercial query remains because the batch included "
+            "a possible organization website.",
+        )
+
+    def _apply_evidence_feedback(self) -> None:
+        """Adjust the following query after fetch and scoring, still without a model call."""
+        next_query = self.queries[self.cursor] if self.cursor < len(self.queries) else None
+        if next_query is not None and next_query.intent == "lead_resolution":
+            return
+        if (
+            self.companies
+            and all(not company.pages for company in self.companies)
+            and any(company.fetch_failures for company in self.companies)
+        ):
+            reason = (
+                "Discovered candidate pages were not retrieved, so the next query "
+                "changes commercial intent instead of repeating the failed page."
+            )
+            self._promote(
+                ("supplier_partnership", "dealer_network", "wholesale_catalog"),
+                reason,
+            )
+            self._remember_feedback("fetches_failed", reason)
+            return
+        weak = [
+            company
+            for company in self.companies
+            if company.pages and company.score and company.score.qualification != "qualified"
+        ]
+        if not weak:
+            return
+        gates = [gate for company in weak if company.score for gate in company.score.failed_gates]
+        intents: tuple[str, ...]
+        if any("buyer role" in gate for gate in gates):
+            observation = "insufficient_buyer_role"
+            reason = (
+                "Qualification evidence lacks a verified buyer role, so the next "
+                "query uses a commercial role intent."
+            )
+            intents = ("dealer_network", "role_search", "wholesale_catalog")
+        elif any("U.S. market presence" in gate for gate in gates):
+            observation = "insufficient_us_presence"
+            reason = (
+                "Qualification evidence lacks verified U.S. commercial presence, "
+                "so the next query keeps a United States commercial intent."
+            )
+            intents = ("purchasing_organization", "dealer_network", "wholesale_catalog")
+        elif any("product relevance" in gate for gate in gates):
+            observation = "insufficient_product_relevance"
+            reason = (
+                "Qualification evidence lacks verified product relevance, so the "
+                "next query seeks a commercial catalog."
+            )
+            intents = ("wholesale_catalog", "private_label", "official_company")
+        else:
+            observation = "insufficient_qualification"
+            reason = (
+                "Qualification evidence is below the threshold, so the next query "
+                "uses a different commercial intent."
+            )
+            intents = _COMMERCIAL_INTENTS
+        self._promote(intents, reason)
+        self._remember_feedback(observation, reason)
+
+    def _insert_lead(self, lead: str) -> None:
+        text = f"{lead} official website"[:300]
+        folded = normalize_query(text)
+        executed = {normalize_query(item) for item in self.executed_queries}
+        if folded in executed or any(normalize_query(item.text) == folded for item in self.queries):
+            return
+        remaining = self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"]
+        if remaining <= 0 or self.cursor >= self.run.budget.limits.max_iterations:
+            return
+        self.queries.insert(
+            self.cursor,
+            SearchQuery(
+                text=text,
+                purpose="buyer_discovery",
+                intent="lead_resolution",
+                rationale=f"Named in a discovery source: {lead}"[:300],
+            ),
+        )
+
+    def _promote(self, intents: tuple[str, ...], reason: str) -> None:
+        """Move one not-yet-run commercial query to the cursor and record why."""
+        self._skip_executed()
+        last = self.queries[self.cursor - 1].intent if 0 < self.cursor <= len(self.queries) else ""
+        wanted = tuple(item for item in intents if item != last) or intents
+        executed = {normalize_query(item) for item in self.executed_queries}
+        for intent in wanted:
+            for index in range(self.cursor, len(self.queries)):
+                query = self.queries[index]
+                if query.intent != intent or normalize_query(query.text) in executed:
                     continue
-                if remaining <= 0 or self.cursor >= self.run.budget.limits.max_iterations:
-                    break
-                self.queries.insert(
-                    self.cursor,
-                    SearchQuery(
-                        text=text[:300],
-                        purpose="buyer_discovery",
-                        intent="lead_resolution",
-                        rationale=f"Named in a discovery source: {lead}"[:300],
-                    ),
-                )
-                break
+                chosen = self.queries.pop(index).model_copy(update={"rationale": reason[:300]})
+                self.queries.insert(self.cursor, chosen)
+                return
+        if self.cursor < len(self.queries):
+            current = self.queries[self.cursor]
+            self.queries[self.cursor] = current.model_copy(update={"rationale": reason[:300]})
+
+    def _remember_feedback(self, observation: str, reason: str) -> None:
+        self._skip_executed()
+        nxt = self.queries[self.cursor] if self.cursor < len(self.queries) else None
+        search_limit = self.run.budget.limits.max_search_queries
+        llm_limit = self.run.budget.limits.max_llm_calls
+        self.iteration_feedback.append(
+            {
+                "observation": observation,
+                "next_intent": nxt.intent if nxt else "",
+                "reason": (nxt.rationale if nxt else reason)[:300],
+                "search_remaining": str(max(0, search_limit - self.run.budget.attempted["search"])),
+                "llm_remaining": str(max(0, llm_limit - self.run.budget.attempted["llm"])),
+            }
+        )
+
+    def _skip_executed(self) -> None:
+        executed = {normalize_query(text) for text in self.executed_queries}
         while self.cursor < len(self.queries):
             if normalize_query(self.queries[self.cursor].text) not in executed:
                 break
@@ -1068,7 +1238,21 @@ def _outcome(workflow: _Workflow) -> ResearchOutcome:
         errors=list(workflow.errors),
         discarded=list(workflow.discarded),
         executed_queries=list(workflow.executed_queries),
+        iteration_feedback=list(workflow.iteration_feedback),
     )
+
+
+def _lead_note(names: list[str]) -> str:
+    if not names:
+        return "No supported organization name."
+    extra = ""
+    if len(names) > 1:
+        extra = "; also named: " + ", ".join(names[1:3])
+    return f"Supported organization: {names[0]}{extra}"[:300]
+
+
+def _batch_text(results: list[SearchResult]) -> str:
+    return "\n".join(f"{item.title}\n{item.snippet}" for item in results)
 
 
 def _bounded_timeout(run: ProviderRun, ceiling: float) -> float:

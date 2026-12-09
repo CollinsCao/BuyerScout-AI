@@ -462,6 +462,29 @@ class ResearchStore:
         )
         self._session.flush()
 
+    def set_discovery_lead(
+        self,
+        *,
+        run_id: UUID,
+        source_url: str,
+        lead_name: str | None,
+        outcome: str,
+        note: str,
+    ) -> None:
+        """Attach a supported organization name without turning the publisher into a company."""
+        row = self._session.scalar(
+            select(DiscoveryRecordRow).where(
+                DiscoveryRecordRow.run_id == run_id,
+                DiscoveryRecordRow.source_url == source_url[:2048],
+            )
+        )
+        if row is None:
+            return
+        row.lead_name = lead_name[:80] if lead_name else None
+        row.outcome = outcome
+        row.note = note[:300]
+        self._session.flush()
+
     def list_discovery_records(self, run_id: UUID) -> list[DiscoveryRecordRow]:
         """Return discovery rows for one run in insertion order."""
         return list(

@@ -255,9 +255,9 @@ class MemoryStore:
         intent: str = "role_search",
         rationale: str = "",
     ) -> UUID:
-        del run_id, intent, rationale
+        del run_id
         query_id = uuid4()
-        self.queries.append((query_id, iteration, query_text))
+        self.queries.append((query_id, iteration, query_text, intent, rationale))
         return query_id
 
     def add_checkpoint(self, **payload: object) -> None:
@@ -265,6 +265,13 @@ class MemoryStore:
 
     def add_discovery_record(self, **payload: object) -> None:
         self.discoveries.append(payload)
+
+    def set_discovery_lead(self, **payload: object) -> None:
+        for row in self.discoveries:
+            if row.get("run_id") == payload.get("run_id") and row.get("source_url") == payload.get(
+                "source_url"
+            ):
+                row.update(payload)
 
     def add_fetch_attempt(self, **payload: object) -> None:
         self.fetch_attempts.append(payload)

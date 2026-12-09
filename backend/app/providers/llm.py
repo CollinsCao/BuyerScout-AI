@@ -9,6 +9,7 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from app.workflow.extraction import extract_company_facts, urls_in_text
+from app.workflow.sources import supported_organization_names
 
 
 class LlmMessage(BaseModel):
@@ -187,7 +188,10 @@ def _offline_payload(task: str, messages: list[LlmMessage]) -> dict[str, object]
         return {"queries": []}
     document = _text(data.get("document"))
     if task == "extract_candidates":
-        return {"urls": urls_in_text(document)}
+        return {
+            "urls": urls_in_text(document),
+            "organization_names": supported_organization_names(document),
+        }
     if task == "extract_company":
         return extract_company_facts(document).model_dump()
     message = f"unsupported task {task}"

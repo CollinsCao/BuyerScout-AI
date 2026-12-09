@@ -1,8 +1,12 @@
-import { expect, test, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 const screenshots = path.join(__dirname, "../../docs/images/phase-07");
+
+async function expectRunSettled(page: Page): Promise<void> {
+  await expect(page.getByRole("link", { name: "Export CSV" })).toBeVisible();
+}
 
 test.beforeAll(async () => {
   await mkdir(screenshots, { recursive: true });
@@ -80,10 +84,12 @@ test("completes two consecutive offline demonstration runs", async ({ page }) =>
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("link", { name: "Harbor Appliance Imports" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Overseas Appliance Trading" })).toBeVisible();
+  await expectRunSettled(page);
   const first = page.url();
   await page.goto("/");
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("link", { name: "Harbor Appliance Imports" })).toBeVisible();
+  await expectRunSettled(page);
   await expect(page.getByText("This shortlist is the offline demonstration catalog")).toBeVisible();
   const second = page.url();
   expect(second).not.toBe(first);
@@ -117,11 +123,13 @@ test("reuses one idempotency key until the research request changes", async ({ p
   await expect(page.getByText("temporary failure")).toBeVisible();
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   const firstUrl = page.url();
 
   await page.goto("/");
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   expect(page.url()).not.toBe(firstUrl);
   expect(keys[0]).toMatch(/\S/);
   expect(keys[1]).toBe(keys[0]);
@@ -155,6 +163,7 @@ test("a changed brief receives a new idempotency key", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   expect(keys[0]).not.toBe(keys[1]);
 });
 
@@ -186,6 +195,40 @@ test("a double-click submits one research request", async ({ page }) => {
   release();
   await expect(page).toHaveURL(/\/runs\//, { timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
+});
+
+test("shows a historical identity that a retrieved page does not support", async ({ page }) => {
+  const company = {
+    ...companyRecord(1, "unqualified"),
+    canonical_name: "Trade Data Title",
+    identity_status: "legacy_unknown",
+  };
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}`,
+    async (route) => {
+      await fulfillJson(route, 200, researchRun(RUN_A, "completed_partial", 1, 0));
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies`,
+    async (route) => {
+      await fulfillJson(route, 200, { companies: [company], limit: 50, offset: 0 });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies/${company.company_id}`,
+    async (route) => {
+      await fulfillJson(route, 200, company);
+    },
+  );
+
+  await page.goto(`/runs/${RUN_A}`);
+  await expect(page.getByText("Historical identity not confirmed")).toBeVisible();
+  await page.getByRole("link", { name: "Trade Data Title" }).click();
+  await expect(
+    page.getByText("Historical identity. The stored name is not supported by a retrieved page."),
+  ).toBeVisible();
 });
 
 test("shows an empty result instead of a live shortlist", async ({ page }) => {
