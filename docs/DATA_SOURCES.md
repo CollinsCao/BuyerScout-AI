@@ -34,7 +34,7 @@ These constraints come from the product and from stable public facts. They do no
 
 ## Tavily
 
-Classification: IMPLEMENTED_AND_CONTRACT_TESTED. Not live-verified.
+Classification: IMPLEMENTED_AND_CONTRACT_TESTED. One later basic search was accepted. That does not live-verify every error path.
 
 Read on 2026-12-08 from [the search endpoint](https://docs.tavily.com/documentation/api-reference/endpoint/search) and [API headers](https://docs.tavily.com/documentation/api-headers).
 
@@ -95,7 +95,7 @@ State and local procurement sources are a future decision. They are not hidden i
 
 ## Anthropic
 
-Classification: IMPLEMENTED_AND_CONTRACT_TESTED. Not live-verified.
+Classification: IMPLEMENTED_AND_CONTRACT_TESTED. One later connectivity request was accepted. The full company-extraction schema was not part of that request.
 
 Read on 2026-12-08 from [Messages](https://platform.claude.com/docs/en/api/messages), [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), and the [models overview](https://platform.claude.com/docs/en/models/overview).
 
@@ -126,6 +126,8 @@ The sections above are implementation contracts. They are not evidence that a li
 From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints credential presence, the selected model, enabled providers, request ceilings, the published Tavily unit, and `estimated_max_cost_usd: unknown`. It prints `LIVE_SMOKE_PENDING` when `BUYERSCOUT_LIVE_SMOKE_APPROVED` is not exactly `yes` or the live credentials are not ready. It does not open a provider connection in either case.
 
 `uv run python -m app.live_smoke check tavily` and `uv run python -m app.live_smoke check anthropic` are separate one-request checks. `uv run python -m app.live_smoke research` is a separate small PostgreSQL research run. Each returns 2 and prints `LIVE_SMOKE_PENDING` when approval or credentials are missing. Research also requires `BUYERSCOUT_DATABASE_URL`. Those three commands were not run against the network in the Phase 8 quality gate. Mock-transport tests cover budgets, cancellation, robots, and partial persistence. They do not show that a vendor accepted a request.
+
+A later operator check, outside that quality gate, made one Tavily basic search and one Anthropic connectivity request. Both succeeded. One research command then persisted run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` as `completed_partial` with zero qualified buyers. The company-extraction schema was not sent on that run. Firecrawl and SAM.gov were not called. Account cost remains unknown. Offline schema tests still do not prove live Anthropic compatibility.
 
 GitHub Actions does not receive provider credentials. CI sets `BUYERSCOUT_LIVE_MODE` false.
 

@@ -134,10 +134,10 @@ The workflow is one LangGraph state machine. Nodes are ordinary functions with e
 | --- | --- | --- |
 | 1 | `interpret_product` | LLM task, schema-validated |
 | 2 | `build_icp` | LLM task constrained by the industry pack, then schema validation |
-| 3 | `plan_queries` | LLM proposes queries from pack templates and ICP keywords; code drops empty and duplicate queries |
-| 4 | `search` | `SearchProvider` |
+| 3 | `plan_queries` | Pack templates for several commercial intents, then LLM drafts; code drops empty, duplicate, and off-intent queries |
+| 4 | `search` | `SearchProvider`. Text classification separates a publisher from a buyer candidate |
 | 5 | `extract_candidates` | LLM extraction; code keeps only candidates whose URL is in the search results |
-| 6 | `resolve_entities` | Deterministic |
+| 6 | `resolve_entities` | Deterministic. A discovery or report publisher is not a company |
 | 7 | `fetch_sources` | `PageFetchProvider` and, when relevant, `ProcurementProvider` |
 | 8 | `extract_company` | LLM extraction bound to fetched documents |
 | 9 | `verify_evidence` | Deterministic integrity checks |
@@ -162,6 +162,14 @@ LLM task names are fixed: `interpret_product`, `build_icp`, `plan_queries`, `ext
 | Invalid product or pack output | `failed` |
 
 `completed` with zero companies is valid. The workflow must not create filler companies.
+
+After a search, deterministic code may insert one lead-resolution query when the batch names a company and no buyer website was found. The inserted query uses the same search budget. An equivalent query is not repeated. The ordinary ceilings stay 12 searches, 40 LLM calls, 3 iterations, and 600 seconds. The smoke configuration uses its 2-search budget across at most 2 iterations. Refinement does not add an LLM call.
+
+### Source class and identity
+
+A search result is classified from its title and snippet as `potential_buyer_website`, `discovery_source`, `contextual_source`, `irrelevant_source`, or `unknown_source`. The class is not a domain blacklist. A discovery, contextual, or irrelevant publisher is stored as a discovery record. It is not a company. A named lead is stored only when the text uses an explicit label such as `Listed distributor:`. Resolving that lead spends a search. A snippet never verifies a claim.
+
+`unknown_source` and `potential_buyer_website` can become a provisional company. The provisional name is the registrable domain, or `Unconfirmed organization` when there is no domain. The search title is not a verified name. `identity_status` becomes `confirmed` only after a retrieved page supports a canonical name. Rows written before this distinction default to `confirmed` so older runs keep the names they stored.
 
 ## 6. Agent state
 
@@ -270,7 +278,7 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 
 ### Checkpoint
 
-`run_id`, `node_name`, `sequence`, and a JSON state of ids. Writing a checkpoint is idempotent on `(run_id, sequence)`.
+`run_id`, `node_name`, `sequence`, and a JSON state of ids and counts. The research workflow writes one row after planning, after each search, and after the terminal save. Writing is idempotent on `(run_id, sequence)`. Page bodies are not copied into the checkpoint. A run created before this writer has no checkpoint rows. That absence is historical, not a missing company.
 
 ## 8. Evidence and provenance
 
@@ -546,6 +554,8 @@ CSV columns: `company_name`, `primary_domain`, `qualification`, `score`, `roles`
 | HTTP 400, 401, 403, or 404 | Do not retry. Record the provider error. |
 | HTTP 429 `Retry-After` | Wait up to 30 seconds and only inside the remaining run budget. |
 | SSRF or denylist rejection | Record `fetch_blocked` and continue with other URLs. |
+| Website HTTP 401 or 403 | Record `website_access_denied` on the fetch attempt. This is not a Tavily or Anthropic authentication failure. |
+| `robots.txt` denial | Record `robots_denied` and do not fetch the page. Do not use Firecrawl to bypass it. |
 | LLM schema invalid twice | Discard the item, or fail the run for product and ICP steps. |
 | Budget hit | Stop with the status table in section 5. Keep companies already written. |
 | Process crash | On the next startup this process marks leftover `queued` and `running` runs `failed` with `process_interrupted`. It does not resume them. Automatic resume is not an MVP feature. |

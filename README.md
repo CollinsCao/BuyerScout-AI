@@ -57,6 +57,8 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/plans/phase-03-provider-ports.md](docs/plans/phase-03-provider-ports.md) | Phase 3 implementation plan |
 | [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md) | Phase 7 implementation plan |
 | [docs/plans/phase-08-live-providers.md](docs/plans/phase-08-live-providers.md) | Phase 8 implementation plan |
+| [docs/plans/phase-08-1-discovery-reliability.md](docs/plans/phase-08-1-discovery-reliability.md) | Phase 8.1 discovery reliability |
+| [docs/adr/006-discovery-and-iteration.md](docs/adr/006-discovery-and-iteration.md) | Source classification and bounded iteration |
 
 ## Architecture in brief
 
@@ -232,7 +234,7 @@ npm run build
 npm run start -- --hostname 127.0.0.1 --port 3000
 ```
 
-Keep `BUYERSCOUT_LIVE_MODE` false. `BUYERSCOUT_DEMO_MODE` defaults to false, which leaves ordinary fake search empty. Set it to true for the checked-in catalog. The API origin baked into the dashboard defaults to `http://127.0.0.1:8000`. `BUYERSCOUT_WEB_ORIGIN` defaults to `http://127.0.0.1:3000`.
+Keep `BUYERSCOUT_LIVE_MODE` false. `BUYERSCOUT_DEMO_MODE` defaults to false, which leaves ordinary fake search empty. Set it to true for the checked-in catalog. The dashboard calls `NEXT_PUBLIC_BUYERSCOUT_API_ORIGIN`, which defaults to `http://127.0.0.1:8000`. The API allows that browser origin only when it matches `BUYERSCOUT_WEB_ORIGIN`, plus the `127.0.0.1` and `localhost` alias of that same port. The two ports must be the same number. If another application is already on port 3000, start the dashboard on a free port and set `BUYERSCOUT_WEB_ORIGIN` to that exact origin. Do not use a wildcard CORS origin.
 
 Screenshots from the desktop run are in [docs/images/phase-07/](docs/images/phase-07/).
 
@@ -300,6 +302,10 @@ The quality gate on 2026-12-08 used a new Postgres published only on `127.0.0.1:
 | Image on `127.0.0.1:8001` | Health 200 and ready 200 with `database: ok`. The container was started with live mode and demo mode false, then removed. |
 
 Playwright used demo mode. The API container did not call Tavily, Firecrawl, SAM.gov, or Anthropic. `check` and `research` were not run.
+
+## Phase 8.1 discovery reliability
+
+The first controlled live research run remains `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. Phase 8.1 separates trade-data publishers from buyer candidates, plans more than one commercial query intent, and records sanitized fetch failures. It does not show that a real buyer has been discovered. The prepared retest is documented in the phase plan and has not been run.
 
 ## How to work in this repository
 
