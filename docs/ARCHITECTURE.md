@@ -583,7 +583,7 @@ Phase 3 counts provider attempts against that table. A search call uses `max_sea
 
 The ledger belongs to one `ProviderRun` from `open_run`. Concurrent calls on that run share its lock and cannot pass the ceiling together. Another run has another ledger. The registry does not keep a process-wide ledger. A run may lower a limit. It cannot raise one above the limits approved for that registry. A search or procurement request whose `run_id` differs from the owning run is rejected before a provider call. A request with no `run_id` is assigned the owning run's id.
 
-`max_runtime_seconds` is that run's monotonic deadline. The composition root passes it into retry admission and retry waits. It is not the per-request timeout. `timeout_seconds` on a request, bounded by the 5-second connect and 20-second read ceilings, is what stops an in-flight call. The run deadline does not cancel a call that has already started, and this phase has no workflow that would enforce the ceiling across discovery or persistence.
+`max_runtime_seconds` is that run's monotonic deadline. The composition root passes it into retry admission and retry waits. It is not the per-request timeout. `timeout_seconds` on a request, bounded by the 5-second connect and 20-second read ceilings, is what stops an in-flight call. The research workflow checks the remaining time before it starts a search, a page fetch, or a procurement call. The deadline does not cancel a provider call that has already started. Cancelling a running task is cooperative: it stops at the next await and does not refund an attempt that already started.
 
 ## 16. Logging
 

@@ -1,11 +1,12 @@
-"""URL safety checks for a future fetch transport.
+"""URL safety checks. The live fetcher dials the pinned address.
 
 Hostname allowlisting is not complete SSRF protection. validate() resolves the
 host through the injected resolver and rejects the URL when any address is
-non-public. ValidatedTarget.pinned_addresses is the set a live transport must
-use for the TCP connection. That transport is not implemented here.
+non-public. ValidatedTarget.pinned_addresses is the set the live transport
+dials. That dial is implemented in pinned_transport.py. This module does not
+open a socket.
 
-A later live adapter must:
+The live fetcher must:
 1. Call validate() immediately before each connection.
 2. Connect to one pinned address instead of resolving the name again.
 3. Use the original hostname only as the Host header and TLS server name.

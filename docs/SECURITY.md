@@ -1,6 +1,6 @@
 # BuyerScout AI — Security and cost controls
 
-Status: Phase 3 implements the URL policy below. Phase 7 keeps the dashboard on the local machine. It does not open live connections.
+Status: Phase 8 pins the live direct fetch to a validated address. Live mode stays off unless it is set and the required credentials are present. The dashboard stays on the local machine.
 Last updated: 2026-12-08.
 Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 
