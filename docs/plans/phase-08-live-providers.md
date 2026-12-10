@@ -1,6 +1,6 @@
 # Phase 8: Live providers
 
-Status: implemented, contract-tested, and mock-transport tested on 2026-12-08. Not live-verified. Do not start Phase 9.
+Status: COMPLETED — LIVE PROVIDER ENGINEERING VALIDATED on 2026-12-09. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS NOT YET ESTABLISHED. Do not start Phase 9 implementation.
 
 ## Goal
 
@@ -65,8 +65,8 @@ The default command prints credential presence, the selected model, enabled prov
 | Implemented | The adapter, workflow, and smoke commands exist and fail closed. |
 | Contract-tested | Hand-authored responses exercise parsing, schema preparation, and error mapping. |
 | Mock-transport verified | Tests inject httpx or direct-fetch transports. They prove budgets, cancellation, robots, pinning, and partial persistence. They do not prove a vendor accepted a request. |
-| Live-verified | A successful real request. None of the providers has this label. |
-| Known unverified | Listed in [DATA_SOURCES.md](../DATA_SOURCES.md). Includes account dollar rates, the SAM.gov `/prod/` example host, Anthropic grammar-complexity limits on the full extraction schema, and Firecrawl behavior on its own network. |
+| Live connectivity | Tavily basic search and the Anthropic `{ok: true}` check succeeded. Later research requests accepted the full company-extraction schema. Direct fetch retrieved public pages. |
+| Not live-verified | Firecrawl and SAM.gov stayed disabled and were not called. Account dollar cost is unknown. Qualified buyer discovery was not demonstrated. |
 
 ## Tests
 

@@ -1,17 +1,18 @@
 # Phase 8.2 — Search quality and evidence reliability
 
-Phase 8.2 is a narrow reliability pass after the second controlled live research run. It does not add a provider, change the qualification threshold, or start Phase 9.
+Phase 8.2 is a narrow reliability pass after the second controlled live research run. It does not add a provider, change the qualification threshold, or start Phase 9. The final validation has been executed. Phase 8 engineering validation is complete. Real-world buyer-discovery effectiveness is not established.
 
 ## What the live runs showed
 
-Both runs were partial. Neither found a qualified buyer. Neither produced a verified commercial claim.
+All three runs were partial. None found a qualified buyer. None produced a verified commercial claim.
 
-| Run | ID | Result |
-| --- | --- | --- |
-| First | `1f9d3eef-79bb-45d6-b618-ebeb1364361c` | `LIVE_RESEARCH_PARTIAL`, `ZERO_QUALIFIED_BUYERS` |
-| Second | `aa07d3f6-d2c9-499f-aa5e-9d9262578352` | `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, `ZERO_QUALIFIED_BUYERS` |
+| Run | ID | Result | Persistence |
+| --- | --- | --- | --- |
+| First | `1f9d3eef-79bb-45d6-b618-ebeb1364361c` | `LIVE_RESEARCH_PARTIAL`, `ZERO_QUALIFIED_BUYERS` | 2 discovered and 2 persisted |
+| Second | `aa07d3f6-d2c9-499f-aa5e-9d9262578352` | `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, `ZERO_QUALIFIED_BUYERS` | 3 discovered and 2 persisted |
+| Final | `ec9d3313-c91e-4578-aa74-0b277e31c76c` | `LIVE_VALIDATION_PARTIAL`, `ENGINEERING_PASS`, `SUBSTANTIVE_CONTENT_ACQUIRED`, `NO_VERIFIED_COMMERCIAL_EVIDENCE`, `ZERO_QUALIFIED_BUYERS` | 3 discovered and 3 persisted |
 
-The second run accepted the full Anthropic company-extraction schema. The fetched page was a cookie notice and navigation, so verification kept no facts. A third provisional candidate was not stored when the fetch reservation failed. Offline tests do not establish real-world buyer-discovery accuracy.
+The first run did not drop a third candidate. The second run accepted the full Anthropic company-extraction schema. Its fetched page was a cookie notice and navigation, so verification kept no facts. That run's third provisional candidate was not stored when the fetch reservation failed. The final run kept one fetch unit for the second iteration, assessed one retrieved page as substantive, accepted extraction, and stored every discovered candidate. It still kept no verified commercial claim. Offline tests do not establish real-world buyer-discovery accuracy.
 
 ## What changed
 
@@ -24,17 +25,24 @@ The second run accepted the full Anthropic company-extraction schema. The fetche
 
 The decision is [adr/007-search-quality-and-evidence.md](../adr/007-search-quality-and-evidence.md).
 
-## Prepared final validation
+## Final validation
 
-Do not run this until the operator asks. It uses the existing smoke ceilings and the same residential dishwasher scenario. It does not use a seeded buyer list.
+The command below was executed once on 2026-12-09. It used the existing smoke ceilings and the same residential dishwasher scenario. It did not use a seeded buyer list. The result is run `ec9d3313-c91e-4578-aa74-0b277e31c76c`.
 
 ```bash
 cd backend
 UV_PROJECT_ENVIRONMENT=venv uv run python -m app.live_smoke research
 ```
 
-`python -m app.live_smoke` without `research` remains preflight only. Live mode must be on only inside that approved subprocess. Firecrawl and SAM.gov stay off.
+`python -m app.live_smoke` without `research` remains preflight only. Do not run `research` again unless the operator asks. Firecrawl and SAM.gov stay off.
 
-## Phase 9 scenario, not implemented
+## Phase 9 handoff, not implemented
 
-A later evaluation can ask for wholesale distributors and dealer networks in the home-appliances pack, still discovered from public search, with no seeded company list. That scenario is not part of Phase 8.2 and has not been run.
+Phase 9 measures buyer-discovery effectiveness. It is not started. The evaluation should define:
+
+- A versioned labeled dataset. Discovery must not receive a seeded buyer list.
+- Search relevance, candidate discovery, and source classification.
+- Entity resolution and evidence accuracy.
+- Qualification precision and recall.
+- Research latency, provider usage, and cost.
+- A reproducible report that records the dataset id, pack hash, and live or fixture mode.

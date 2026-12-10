@@ -26,7 +26,7 @@ A discovered candidate that never receives a score is stored as `unprocessed`, w
 
 ## Consequences
 
-The second live run's defects are covered by offline fixtures. Those fixtures do not establish real-world buyer-discovery accuracy. No qualified buyer has been found. No verified commercial claim has been obtained from a live page. The prepared final validation uses the existing smoke ceilings and has not been executed.
+The second live run's defects are covered by offline fixtures. Those fixtures do not establish real-world buyer-discovery accuracy. The final validation, run `ec9d3313-c91e-4578-aa74-0b277e31c76c`, finished `completed_partial` with `iterations_exhausted`. It persisted all three discovered candidates, reserved a fetch unit for the second iteration, and assessed one page as substantive. Extraction kept no commercial claim. No qualified buyer has been found. Run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` persisted both of the two candidates it discovered. The dropped third candidate belongs to the second run only.
 
 ## Alternatives considered
 

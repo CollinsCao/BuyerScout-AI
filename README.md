@@ -4,13 +4,13 @@ BuyerScout AI is an autonomous B2B buyer-discovery and market-intelligence platf
 
 The first industry is Home Appliances and Commercial Kitchen Equipment. The core system is industry-agnostic. Industry knowledge lives in versioned configuration packs.
 
-Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. Phase 7 adds a local dashboard for that API. Phase 8 adds live provider adapters. They stay off unless live mode and credentials are set, and they have not been called against the paid APIs. Qualification requires verified U.S. market presence. A company headquartered outside the United States remains eligible when that presence is verified.
+Phase 2 turns a product description into a product profile, an ideal customer profile, and a search plan. Phase 3 adds offline search, fetch, and procurement ports, URL safety checks, and per-run budgets. Phase 4 stores research runs and company records in PostgreSQL. Phase 5 runs an offline company-research workflow on fixture provider results. Phase 6 exposes that workflow through the research HTTP API and CSV export. Phase 7 adds a local dashboard for that API. Phase 8 adds live provider adapters. Live mode stays off unless credentials are set. Three bounded live research runs finished partial. Engineering validation is complete, and real-world buyer-discovery effectiveness is not established. Qualification requires verified U.S. market presence. A company headquartered outside the United States remains eligible when that presence is verified.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Phase | 8 live providers, contract-tested, not live-verified |
+| Phase | 8 complete: live provider engineering validated. Buyer-discovery effectiveness is not established. |
 | Repository | Private GitHub repository `CollinsCao/BuyerScout-AI` |
 | Runtime | Python 3.12, dependencies locked with uv |
 | Live providers | Disabled by default |
@@ -60,6 +60,7 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/plans/phase-08-1-discovery-reliability.md](docs/plans/phase-08-1-discovery-reliability.md) | Phase 8.1 discovery reliability |
 | [docs/plans/phase-08-2-search-quality.md](docs/plans/phase-08-2-search-quality.md) | Phase 8.2 search quality and evidence reliability |
 | [docs/adr/006-discovery-and-iteration.md](docs/adr/006-discovery-and-iteration.md) | Source classification and bounded iteration |
+| [docs/adr/007-search-quality-and-evidence.md](docs/adr/007-search-quality-and-evidence.md) | Search quality, content checks, and partial results |
 
 ## Architecture in brief
 
@@ -263,7 +264,7 @@ Live mode stays off. Fake mode still makes no provider call and can return no co
 
 Turning live mode on requires `BUYERSCOUT_TAVILY_API_KEY`, `BUYERSCOUT_ANTHROPIC_API_KEY`, and a documented `BUYERSCOUT_ANTHROPIC_MODEL`. Firecrawl and SAM.gov stay off unless their enable flags and keys are set. Missing credentials refuse startup. They do not load fixtures. Direct fetch dials the address pinned by the URL policy. Dollar cost stays unknown.
 
-No paid API was called for this phase. From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`. `check tavily`, `check anthropic`, and `research` are separate commands. They were not run against the network, so no provider is live-verified.
+No paid API was called for the 2026-12-08 implementation gate. From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints `LIVE_SMOKE_PENDING` until the operator sets live mode, credentials, and `BUYERSCOUT_LIVE_SMOKE_APPROVED=yes`. `check tavily`, `check anthropic`, and `research` are separate commands. That gate did not run them. The later controlled runs are in the Phase 8 final status below.
 
 Checked on 2026-12-08, Python 3.12 via uv, against a new Postgres published only on `127.0.0.1:54336` with database `buyerscout_test`:
 
@@ -306,13 +307,43 @@ Playwright used demo mode. The API container did not call Tavily, Firecrawl, SAM
 
 ## Phase 8.1 discovery reliability
 
-The first controlled live research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, was `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. Phase 8.1 separates trade-data publishers from buyer candidates, plans more than one commercial query intent, and records sanitized fetch failures.
+The first controlled live research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, was `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. It discovered two candidates and persisted both. It did not drop a third candidate. Phase 8.1 separates trade-data publishers from buyer candidates, plans more than one commercial query intent, and records sanitized fetch failures.
 
-The second controlled live research run, `aa07d3f6-d2c9-499f-aa5e-9d9262578352`, was also partial. Its classifications were `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, and `ZERO_QUALIFIED_BUYERS`. The full Anthropic company-extraction schema was accepted. No verified commercial claim was kept. No qualified buyer has been found.
+The second controlled live research run, `aa07d3f6-d2c9-499f-aa5e-9d9262578352`, was also partial. Its classifications were `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, and `ZERO_QUALIFIED_BUYERS`. The full Anthropic company-extraction schema was accepted. It discovered three provisional candidates and persisted two. The third was not stored when fetch reservation failed. No verified commercial claim was kept.
 
 ## Phase 8.2 search quality and evidence reliability
 
-Phase 8.2 addresses the search, classification, name, fetch-budget, content-quality, and partial-persistence defects observed in those runs. The home-appliances pack is version 3. The qualification threshold remains 60. Offline tests do not establish real-world buyer-discovery accuracy. The prepared final validation is in [docs/plans/phase-08-2-search-quality.md](docs/plans/phase-08-2-search-quality.md) and has not been executed.
+Phase 8.2 addresses the search, classification, name, fetch-budget, content-quality, and partial-persistence defects observed in those runs. The home-appliances pack is version 3. The qualification threshold remains 60. Offline tests do not establish real-world buyer-discovery accuracy.
+
+## Phase 8 final status
+
+Status: **COMPLETED — LIVE PROVIDER ENGINEERING VALIDATED.** Real-world buyer-discovery effectiveness is not established. This is not a proven production buyer-discovery platform.
+
+Engineering validation and business evaluation are separate. The live path can search, fetch, extract, score, and persist inside explicit budgets. It has not produced a verified commercial claim or a qualified buyer.
+
+| Run | ID | Result | Candidates |
+| --- | --- | --- | --- |
+| First | `1f9d3eef-79bb-45d6-b618-ebeb1364361c` | `LIVE_RESEARCH_PARTIAL`, `ZERO_QUALIFIED_BUYERS` | 2 discovered and 2 persisted |
+| Second | `aa07d3f6-d2c9-499f-aa5e-9d9262578352` | `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, `ZERO_QUALIFIED_BUYERS` | 3 discovered and 2 persisted |
+| Final | `ec9d3313-c91e-4578-aa74-0b277e31c76c` | `LIVE_VALIDATION_PARTIAL`, `ENGINEERING_PASS`, `SUBSTANTIVE_CONTENT_ACQUIRED`, `NO_VERIFIED_COMMERCIAL_EVIDENCE`, `ZERO_QUALIFIED_BUYERS`, `READY_FOR_FINAL_REVIEW` | 3 discovered and 3 persisted, plus one rejected discovery record |
+
+Tavily connectivity and Anthropic connectivity were verified. The full company-extraction schema was accepted on live research requests. Direct fetch retrieved public HTTP pages, including one substantive page on the final run. Adaptive query selection and fetch-budget reservation were demonstrated. The operator database is at Alembic `0006_content_and_unprocessed`. The three runs keep their original evidence, scores, qualification, usage, statuses, stop reasons, and pack versions. Firecrawl and SAM.gov stayed disabled and were not live-verified. Account dollar cost is unknown.
+
+The final offline gate on 2026-12-09 did not call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website.
+
+| Check | Result |
+| --- | --- |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 53 source files |
+| `uv run pytest -q` with loopback `buyerscout_test` | 290 passed in 8.58s |
+| `npm run lint`, `npm run typecheck`, `npm run build` | Passed. Next.js 16.5.1 compiled successfully |
+| `npm run test:e2e` | 13 passed in 16.5s, desktop Chrome at 1440×900, web port 3019 |
+| `docker compose config --quiet` | Configuration parsed |
+| Image `buyerscout-phase8-final:local` on `127.0.0.1:8001` | Health 200 and ready 200 with `database: ok`. Live mode and demo mode were false. The container was removed. |
+| `git diff --check` | No whitespace errors |
+| Secret scan of the branch diff | Fixture placeholders and `Bearer` header templates only |
+
+Playwright used port 3019 because port 3000 was already taken. The four existing Phase 7 screenshots were restored after that run.
 
 ## How to work in this repository
 

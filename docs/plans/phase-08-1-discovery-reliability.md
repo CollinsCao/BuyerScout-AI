@@ -2,7 +2,7 @@
 
 Phase 8.2 follows this plan in [phase-08-2-search-quality.md](phase-08-2-search-quality.md). The version 2 pack behavior below is the Phase 8.1 record. The current pack is version 3.
 
-Status: implemented offline. A second live research run is prepared and has not been executed.
+Status: implemented. The second live research run and the final validation were later executed. Their results are in [phase-08-2-search-quality.md](phase-08-2-search-quality.md). Run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` persisted both of its two discovered candidates.
 
 ## What the first live run showed
 
@@ -22,7 +22,9 @@ Run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` is `LIVE_RESEARCH_PARTIAL` and `ZERO_
 
 Successful real-world buyer discovery has not been demonstrated. Search snippets still cannot verify a company. A site that refuses access is not fetched another way. Firecrawl and SAM.gov stay off. The full company-extraction schema has been validated offline only.
 
-## Prepared retest, not executed
+## Prepared retest
+
+This retest was later executed as run `aa07d3f6-d2c9-499f-aa5e-9d9262578352`. The text below is the plan that was approved, not a statement that the run is still pending.
 
 The next controlled run uses the same residential-dishwasher request and the smoke ceilings:
 

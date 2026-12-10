@@ -1,7 +1,7 @@
 # BuyerScout AI — Architecture
 
-Status: Phase 8 live adapters are implemented behind the existing ports. They are not live-verified.
-Last updated: 2026-12-08.
+Status: Phase 8 live-provider engineering is validated. Real-world buyer-discovery effectiveness is not established. Firecrawl and SAM.gov remain disabled and were not called.
+Last updated: 2026-12-09.
 Decision record: [adr/001-architecture.md](adr/001-architecture.md).
 
 This document is the single source for data contracts, score weights, budgets, and API shapes. Other documents point here instead of restating those tables.

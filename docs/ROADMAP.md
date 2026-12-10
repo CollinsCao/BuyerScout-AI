@@ -1,6 +1,6 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 8.2 search quality and evidence reliability is implemented and waiting for a final offline review. Both controlled live research runs were partial and found zero qualified buyers. Do not start Phase 9. Do not run the prepared live validation until the operator asks.
+Status: Phase 8 is COMPLETED — LIVE PROVIDER ENGINEERING VALIDATED. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS NOT YET ESTABLISHED. Three bounded live research runs finished partial, with zero qualified buyers and no verified commercial claim. Do not start Phase 9 implementation.
 Last updated: 2026-12-09.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
@@ -22,7 +22,7 @@ The live MVP is Phases 1–8. Phase 7 is the local demo on fixture data. Phase 9
 | 8 | Live providers | Explicitly enabled Tavily, page fetch, Firecrawl, SAM.gov, and Anthropic. |
 | 9 | Evaluation | Reproducible metric report on a labeled fixture set. |
 
-Phases 5 and 8 are the long poles. Phase 5 proves integrity. Phase 8 proves real discovery and depends on vendor documentation that Phase 0 did not re-verify.
+Phases 5 and 8 are the long poles. Phase 5 proves integrity on fixtures. Phase 8 validates the live provider path. It does not establish real-world buyer-discovery effectiveness.
 
 ## Phase 0
 
@@ -135,9 +135,28 @@ Acceptance criteria:
 5. If credentials are not available, the phase records that blocker and does not substitute fabricated provider output.
 6. CI still has no provider credentials and still passes the offline suite.
 
-Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses and mock transports. A later controlled check verified one Tavily search and one Anthropic ping. One bounded research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, finished `completed_partial` with zero qualified buyers. That run has not been rewritten. Phase 8.1, in [plans/phase-08-1-discovery-reliability.md](plans/phase-08-1-discovery-reliability.md), changes query planning, source classification, and fetch diagnostics. Phase 8.2, in [plans/phase-08-2-search-quality.md](plans/phase-08-2-search-quality.md), follows the second partial live run. Neither phase claims that real-world buyer discovery has been demonstrated. From `backend/`, `uv run python -m app.live_smoke` remains preflight only.
+Completed as live-provider engineering validation. The plan is [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Phase 8.1 is [plans/phase-08-1-discovery-reliability.md](plans/phase-08-1-discovery-reliability.md). Phase 8.2 is [plans/phase-08-2-search-quality.md](plans/phase-08-2-search-quality.md).
+
+Tavily connectivity and Anthropic connectivity were verified. The full company-extraction schema was accepted on live research requests. Direct fetch retrieved public pages, including one page assessed as substantive. Adaptive query selection and a reserved fetch unit were demonstrated. Migration `0006_content_and_unprocessed` is the operator head, and the three historical runs were not rewritten.
+
+| Run | Discovered | Persisted |
+| --- | --- | --- |
+| `1f9d3eef-79bb-45d6-b618-ebeb1364361c` | 2 | 2. This run did not drop a third candidate. |
+| `aa07d3f6-d2c9-499f-aa5e-9d9262578352` | 3 | 2. The third provisional candidate was not stored. |
+| `ec9d3313-c91e-4578-aa74-0b277e31c76c` | 3, plus one rejected discovery record | 3 scored companies. |
+
+All three finished `completed_partial` with zero qualified buyers and no verified commercial claim. Firecrawl and SAM.gov stayed disabled and were not live-verified. Account dollar cost is unknown. From `backend/`, `uv run python -m app.live_smoke` remains preflight only.
 
 ## Phase 9 — Evaluation
+
+Not started. Phase 8 does not implement this phase. The handoff is an evaluation design, not a feature build:
+
+- A versioned labeled dataset, with no seeded buyer list supplied to discovery.
+- Search relevance, candidate discovery, and source-classification metrics.
+- Entity-resolution and evidence-accuracy metrics.
+- Qualification precision and recall.
+- Research latency, provider usage, and cost.
+- A reproducible command that records the dataset id, pack hash, and whether the run was live.
 
 Acceptance criteria:
 
@@ -172,8 +191,8 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 | Fetched pages contain instructions or personal data | Prompt injection or privacy leakage | Untrusted-data handling and contact allowlist in the security doc. |
 | Live calls cost money | Accidental spend in tests | Live mode defaults off. CI has no credentials. |
 
-## Unresolved blockers
+## Remaining limits
 
-- The API image was built and smoke-tested on 2026-12-03. A live PostgreSQL connection has not been opened.
-- Tavily, Firecrawl, SAM.gov, and Anthropic endpoint details, quotas, and prices were not re-verified on 2026-12-01.
-- No decision has been made to spend provider credits.
+- Real-world buyer-discovery effectiveness is not established. Phase 9 is the evaluation, and it has not started.
+- Firecrawl and SAM.gov are implemented, optional, disabled, and not live-verified.
+- Account dollar cost for the three live runs is unknown.

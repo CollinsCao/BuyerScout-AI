@@ -121,13 +121,21 @@ The public suffix list used for registrable domains is the vendored snapshot in 
 
 ## Live verification
 
-The sections above are implementation contracts. They are not evidence that a live request succeeded. None of the providers is LIVE_VERIFIED.
+The sections above are implementation contracts. Engineering validation and buyer-discovery effectiveness are separate. Three bounded research runs finished partial. None produced a verified commercial claim or a qualified buyer. Account dollar cost is unknown.
 
 From `backend/`, `uv run python -m app.live_smoke` is preflight only. It prints credential presence, the selected model, enabled providers, request ceilings, the published Tavily unit, and `estimated_max_cost_usd: unknown`. It prints `LIVE_SMOKE_PENDING` when `BUYERSCOUT_LIVE_SMOKE_APPROVED` is not exactly `yes` or the live credentials are not ready. It does not open a provider connection in either case.
 
-`uv run python -m app.live_smoke check tavily` and `uv run python -m app.live_smoke check anthropic` are separate one-request checks. `uv run python -m app.live_smoke research` is a separate small PostgreSQL research run. Each returns 2 and prints `LIVE_SMOKE_PENDING` when approval or credentials are missing. Research also requires `BUYERSCOUT_DATABASE_URL`. Those three commands were not run against the network in the Phase 8 quality gate. Mock-transport tests cover budgets, cancellation, robots, and partial persistence. They do not show that a vendor accepted a request.
+`uv run python -m app.live_smoke check tavily` and `uv run python -m app.live_smoke check anthropic` are separate one-request checks. `uv run python -m app.live_smoke research` is a separate small PostgreSQL research run. Each returns 2 and prints `LIVE_SMOKE_PENDING` when approval or credentials are missing. Research also requires `BUYERSCOUT_DATABASE_URL`. Those three commands were not run against the network in the 2026-12-08 implementation gate. Mock-transport tests cover budgets, cancellation, robots, and partial persistence. They do not show that a vendor accepted a request. The operator runs below are separate from that gate.
 
-A later operator check, outside that quality gate, made one Tavily basic search and one Anthropic connectivity request. Both succeeded. One research command then persisted run `1f9d3eef-79bb-45d6-b618-ebeb1364361c` as `completed_partial` with zero qualified buyers. The company-extraction schema was not sent on that run. Firecrawl and SAM.gov were not called. Account cost remains unknown. Offline schema tests still do not prove live Anthropic compatibility.
+A later operator check made one Tavily basic search and one Anthropic connectivity request. Both succeeded. The connectivity check asked only for `{ok: true}`.
+
+Three research runs then used the same residential-dishwasher scenario:
+
+- `1f9d3eef-79bb-45d6-b618-ebeb1364361c` discovered two candidates and persisted both. The company-extraction schema was not sent. Both page fetches failed.
+- `aa07d3f6-d2c9-499f-aa5e-9d9262578352` discovered three provisional candidates and persisted two. The full company-extraction schema was accepted. The retrieved page did not support a commercial claim.
+- `ec9d3313-c91e-4578-aa74-0b277e31c76c` persisted all three discovered candidates. Direct fetch returned one substantive page. Extraction kept no claim.
+
+Firecrawl and SAM.gov were not called. Offline schema tests do not by themselves prove live Anthropic compatibility. The second and final research runs do show that Anthropic accepted the full extraction schema.
 
 GitHub Actions does not receive provider credentials. CI sets `BUYERSCOUT_LIVE_MODE` false.
 
