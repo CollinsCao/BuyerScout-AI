@@ -345,6 +345,49 @@ The final offline gate on 2026-12-09 did not call Tavily, Firecrawl, SAM.gov, An
 
 Playwright used port 3019 because port 3000 was already taken. The four existing Phase 7 screenshots were restored after that run.
 
+## Phase 9 fixture evaluation
+
+The offline harness scores `home_appliances_v1` against hand-authored gold labels. Discovery receives the research input and the offline provider responses. It does not receive the gold buyer list. The held-out domain `unretrieved-buyer.example` is labeled relevant and is absent from those responses.
+
+This is an offline fixture benchmark. `live` is false. It is not a live research observation and it is not production precision. Real-world buyer-discovery effectiveness is unmeasured. Live evaluation was not executed.
+
+| Item | Value |
+| --- | --- |
+| Dataset | `home_appliances_v1` version 1 |
+| Industry pack | `home_appliances` `abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a` |
+| Command | `uv run python -m app.evaluation --dataset home_appliances_v1 --output ../docs/evaluation/home_appliances_v1` |
+| Report | [docs/evaluation/home_appliances_v1/report.json](docs/evaluation/home_appliances_v1/report.json) |
+
+The command above wrote that report from `backend/`. The same rows are in [report.md](docs/evaluation/home_appliances_v1/report.md). Selected fixture values, not production values:
+
+| Metric | Value | Reason |
+| --- | --- | --- |
+| `precision_at_5` | 1 | |
+| `precision_at_10` | 1 | |
+| `precision_available` | 0.928571 on 14 qualified companies | |
+| `recall` | 0.941176 | |
+| `buyer_role_exact_set_accuracy` | 0.761905 | |
+| `evidence_integrity` | 1 | |
+| `claim_support` | 0.939394 | |
+| `duplicate_rate` | 1 | One labeled cluster was predicted as two companies. |
+| `false_merge_count` | 0 | |
+| `dollar_cost` | null | `price_table_absent` |
+| `cost_per_qualified_buyer` | null | `price_table_absent` |
+| `median_latency_ms` | 0 | Stored fixture timestamps match. This is not field latency. |
+
+`precision_available` is below 1 because one qualified company is not a relevant buyer. `precision_at_10` does not include that company. Provider usage is in the report. Token counts are null because the offline provider does not return them. No provider price table is checked in.
+
+The offline gate on 2026-12-10 did not call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website. Frontend, Playwright, and the Docker image were left unchanged, so those checks were not re-run.
+
+| Check | Result |
+| --- | --- |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 62 source files |
+| `uv run pytest -q` with loopback `buyerscout_test` | 305 passed in 7.01s |
+| Offline evaluation command above | Wrote the report with `live` false |
+| `git diff --check` | No whitespace errors on the text diff |
+| Secret scan of the Phase 9 files | No provider credentials |
+
 ## How to work in this repository
 
 1. Read [AGENTS.md](AGENTS.md) and the active phase plan.
