@@ -153,6 +153,9 @@ class MemoryStore:
         self.queries: list[tuple[UUID, int, str]] = []
         self.results: list[str] = []
         self.profiles = 0
+        self.discoveries: list[dict[str, object]] = []
+        self.fetch_attempts: list[dict[str, object]] = []
+        self.checkpoints: list[dict[str, object]] = []
         self.fail_on_save: int | None = None
         self.fail_finish = False
         self._saves = 0
@@ -171,6 +174,9 @@ class MemoryStore:
             list(self.results),
             self.profiles,
             self._saves,
+            list(self.discoveries),
+            list(self.fetch_attempts),
+            list(self.checkpoints),
         )
         try:
             yield self
@@ -187,6 +193,9 @@ class MemoryStore:
                 self.results,
                 self.profiles,
                 self._saves,
+                self.discoveries,
+                self.fetch_attempts,
+                self.checkpoints,
             ) = snapshot
             raise
 
@@ -237,10 +246,35 @@ class MemoryStore:
     def save_icp(self, **_: object) -> None:
         self.profiles += 1
 
-    def add_search_query(self, *, run_id: UUID, iteration: int, query_text: str) -> UUID:
+    def add_search_query(
+        self,
+        *,
+        run_id: UUID,
+        iteration: int,
+        query_text: str,
+        intent: str = "role_search",
+        rationale: str = "",
+    ) -> UUID:
+        del run_id
         query_id = uuid4()
-        self.queries.append((query_id, iteration, query_text))
+        self.queries.append((query_id, iteration, query_text, intent, rationale))
         return query_id
+
+    def add_checkpoint(self, **payload: object) -> None:
+        self.checkpoints.append(payload)
+
+    def add_discovery_record(self, **payload: object) -> None:
+        self.discoveries.append(payload)
+
+    def set_discovery_lead(self, **payload: object) -> None:
+        for row in self.discoveries:
+            if row.get("run_id") == payload.get("run_id") and row.get("source_url") == payload.get(
+                "source_url"
+            ):
+                row.update(payload)
+
+    def add_fetch_attempt(self, **payload: object) -> None:
+        self.fetch_attempts.append(payload)
 
     def add_search_result(self, *, url: str, **_: object) -> None:
         self.results.append(url)
@@ -267,11 +301,7 @@ class MemoryStore:
         return record
 
     def add_claim(self, draft: NewClaim) -> ClaimRecord:
-        sources = [
-            item.source_type
-            for item in self.evidence
-            if item.id in draft.evidence_ids
-        ]
+        sources = [item.source_type for item in self.evidence if item.id in draft.evidence_ids]
         assert_verified_evidence(draft.status, sources)
         record = ClaimRecord(id=uuid4(), **draft.model_dump())
         self.claims.append(record)
@@ -438,9 +468,7 @@ async def test_golden_fixture_qualifies_and_ranks_the_hand_calculated_shortlist(
         if item.company_id == importer_id and item.source_type == "search_snippet"
     }
     assert all(
-        snippet_id not in claim.evidence_ids
-        for claim in verified
-        for snippet_id in snippet_ids
+        snippet_id not in claim.evidence_ids for claim in verified for snippet_id in snippet_ids
     )
     assert any(item.freshness_policy == "reverify_after_14_days" for item in store.evidence)
     assert any("not-in-results.example" in item for item in outcome.discarded)
@@ -515,7 +543,7 @@ async def test_stop_reasons_and_budgets() -> None:
         limits=BudgetLimits(target_qualified=10, max_iterations=1),
     )
 
-    assert empty.stop_reason == "no_new_domains"
+    assert empty.stop_reason == "iterations_exhausted"
     assert empty.status == "completed"
     assert empty.qualified == []
     assert len(empty_search.calls) == 3

@@ -329,10 +329,12 @@ def test_referential_integrity_and_unique_constraints(
     with pytest.raises(IntegrityError):
         with database.begin() as connection:
             connection.execute(
-                text("INSERT INTO research_runs (id, industry_id, industry_pack_version, "
-                     "industry_pack_hash, status, input_payload, budgets, usage, created_at) "
-                     "VALUES (:id, 'fixture_industry', 1, :hash, 'not-a-status', "
-                     "'{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NOW())"),
+                text(
+                    "INSERT INTO research_runs (id, industry_id, industry_pack_version, "
+                    "industry_pack_hash, status, input_payload, budgets, usage, created_at) "
+                    "VALUES (:id, 'fixture_industry', 1, :hash, 'not-a-status', "
+                    "'{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NOW())"
+                ),
                 {"id": uuid4(), "hash": _HASH},
             )
 
@@ -413,6 +415,335 @@ def test_concurrent_company_creation_keeps_one_canonical_domain(store_factory: o
     with transaction(factory) as store:
         kept = store.create_company(NewCompany(canonical_name="Different", canonical_domain=None))
         assert kept.id is not None
+
+
+def test_historical_identity_migration_preserves_scores_and_outcomes(database_url: str) -> None:
+    """Rows confirmed without a supporting page become legacy_unknown.
+
+    The first live run stored search titles after failed fetches. This migration
+    corrects that label. It does not rewrite scores, evidence, qualification, or
+    the run outcome. A page excerpt that contains the canonical name stays confirmed.
+    """
+    target = migration_database_url(database_url)
+    recreate_migration_database(database_url)
+    try:
+        _upgrade_to(target, "0004_discovery_reliability")
+        from app.persistence.store import build_engine, build_session_factory
+
+        engine = build_engine(target)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_identity_status"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies ADD CONSTRAINT ck_run_companies_identity_status "
+                        "CHECK (identity_status IN ('provisional', 'confirmed'))"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies "
+                        "ALTER COLUMN identity_status SET DEFAULT 'confirmed'"
+                    )
+                )
+        finally:
+            engine.dispose()
+        factory = build_session_factory(build_engine(target))
+        with transaction(factory) as store:
+            run = store.create_run(_run())
+            finished = store.finish_run(
+                run.id,
+                status="completed_partial",
+                stop_reason="iterations_exhausted",
+                error_code=None,
+                usage={"search": 1},
+            )
+            titled = store.create_company(
+                NewCompany(
+                    canonical_name="US Household Dishwasher Imports",
+                    canonical_domain="reports.example",
+                )
+            )
+            paged = store.create_company(
+                NewCompany(
+                    canonical_name="Harbor Appliance Imports",
+                    canonical_domain="harbor.example",
+                )
+            )
+            unresolved = store.create_company(
+                NewCompany(
+                    canonical_name="unresolved.example",
+                    canonical_domain="unresolved.example",
+                )
+            )
+            snippet = _evidence(
+                titled.id,
+                run.id,
+                "https://reports.example/imports",
+                "search_snippet",
+            )
+            snippet = snippet.model_copy(
+                update={"excerpt": "US Household Dishwasher Imports title from search."}
+            )
+            page = _evidence(paged.id, run.id, "https://harbor.example/catalog")
+            page = page.model_copy(
+                update={"excerpt": "Harbor Appliance Imports sells residential dishwashers."}
+            )
+            store.add_evidence(snippet)
+            store.add_evidence(page)
+            store.save_run_company(
+                NewRunCompany(
+                    run_id=run.id,
+                    company_id=titled.id,
+                    qualification="unqualified",
+                    score_earned=0,
+                    score_applicable=85,
+                    component_scores={"product_relevance": 0},
+                    explanation="earned=0",
+                    identity_status="confirmed",
+                )
+            )
+            store.save_run_company(
+                NewRunCompany(
+                    run_id=run.id,
+                    company_id=paged.id,
+                    qualification="qualified",
+                    score_earned=70,
+                    score_applicable=85,
+                    component_scores={"product_relevance": 25},
+                    explanation="earned=70",
+                    identity_status="confirmed",
+                )
+            )
+            store.save_run_company(
+                NewRunCompany(
+                    run_id=run.id,
+                    company_id=unresolved.id,
+                    qualification="unqualified",
+                    score_earned=0,
+                    score_applicable=85,
+                    explanation="provisional",
+                    identity_status="provisional",
+                )
+            )
+        _upgrade_to(target, "head")
+        engine = build_engine(target)
+        try:
+            with engine.connect() as connection:
+                rows = connection.execute(
+                    text(
+                        """
+                        SELECT c.canonical_name, rc.identity_status, rc.qualification,
+                               rc.score_earned, rc.score_applicable, rc.explanation,
+                               r.status, r.stop_reason, e.source_type, e.excerpt
+                        FROM run_companies AS rc
+                        JOIN companies AS c ON c.id = rc.company_id
+                        JOIN research_runs AS r ON r.id = rc.run_id
+                        LEFT JOIN evidence AS e
+                          ON e.run_id = rc.run_id AND e.company_id = rc.company_id
+                        ORDER BY c.canonical_name
+                        """
+                    )
+                ).all()
+        finally:
+            engine.dispose()
+        by_name = {row.canonical_name: row for row in rows}
+        titled_row = by_name["US Household Dishwasher Imports"]
+        paged_row = by_name["Harbor Appliance Imports"]
+        unresolved_row = by_name["unresolved.example"]
+        assert titled_row.identity_status == "legacy_unknown"
+        assert titled_row.qualification == "unqualified"
+        assert titled_row.score_earned == 0
+        assert titled_row.score_applicable == 85
+        assert titled_row.explanation == "earned=0"
+        assert titled_row.status == "completed_partial"
+        assert titled_row.stop_reason == "iterations_exhausted"
+        assert titled_row.source_type == "search_snippet"
+        assert titled_row.excerpt == "US Household Dishwasher Imports title from search."
+        assert paged_row.identity_status == "confirmed"
+        assert paged_row.qualification == "qualified"
+        assert paged_row.score_earned == 70
+        assert paged_row.explanation == "earned=70"
+        assert unresolved_row.identity_status == "provisional"
+        assert finished.status == "completed_partial"
+    finally:
+        drop_migration_database(database_url)
+
+
+def test_unprocessed_migration_preserves_scored_rows(database_url: str) -> None:
+    """An old scored row keeps its points when content columns are added."""
+    target = migration_database_url(database_url)
+    recreate_migration_database(database_url)
+    try:
+        _upgrade_to(target, "0005_historical_identity")
+        from app.persistence.store import build_engine
+
+        engine = build_engine(target)
+        run_id = uuid4()
+        company_id = uuid4()
+        evidence_id = uuid4()
+        excerpt = "We collect cookies to remember this browser."
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS ck_run_companies_score"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_qualification"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_processing_status"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_content_quality"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE evidence DROP CONSTRAINT IF EXISTS ck_evidence_content_quality"
+                    )
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS processing_status")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS content_quality")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS extraction_outcome")
+                )
+                connection.execute(
+                    text("ALTER TABLE evidence DROP COLUMN IF EXISTS content_quality")
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies ADD CONSTRAINT ck_run_companies_qualification "
+                        "CHECK (qualification IN ('qualified', 'unqualified', 'rejected'))"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies ADD CONSTRAINT ck_run_companies_score "
+                        "CHECK (score_earned >= 0 AND score_applicable >= 0 "
+                        "AND score_earned <= score_applicable)"
+                    )
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies ALTER COLUMN score_earned SET NOT NULL")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies ALTER COLUMN score_applicable SET NOT NULL")
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO research_runs (id, industry_id, industry_pack_version, "
+                        "industry_pack_hash, status, input_payload, budgets, usage, created_at, "
+                        "provider_mode) VALUES (:id, 'home_appliances', 2, :hash, "
+                        "'completed_partial', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NOW(), 'live')"
+                    ),
+                    {"id": run_id, "hash": _HASH},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO companies (id, canonical_name, alternative_names, "
+                        "alternative_domains, geographies, products_and_services, created_at, "
+                        "updated_at) VALUES (:id, 'historical.example', ARRAY[]::text[], "
+                        "ARRAY[]::text[], '[]'::jsonb, '[]'::jsonb, NOW(), NOW())"
+                    ),
+                    {"id": company_id},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO run_companies (run_id, company_id, qualification, "
+                        "score_earned, score_applicable, component_scores, explanation, "
+                        "product_relevance_summary, identity_status) VALUES (:run_id, "
+                        ":company_id, 'unqualified', 4, 85, '{\"evidence_quality\": 4}'::jsonb, "
+                        "'historical score', 'historical', 'provisional')"
+                    ),
+                    {"run_id": run_id, "company_id": company_id},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO evidence (id, company_id, run_id, url, registrable_domain, "
+                        "source_type, retrieved_at, freshness_policy, excerpt, provider) "
+                        "VALUES (:id, :company_id, :run_id, 'https://historical.example/page', "
+                        "'historical.example', 'page_extract', NOW(), 'reverify_after_14_days', "
+                        ":excerpt, 'direct_fetch')"
+                    ),
+                    {
+                        "id": evidence_id,
+                        "company_id": company_id,
+                        "run_id": run_id,
+                        "excerpt": excerpt,
+                    },
+                )
+        finally:
+            engine.dispose()
+        _upgrade_to(target, "head")
+        engine = build_engine(target)
+        try:
+            with engine.connect() as connection:
+                row = connection.execute(
+                    text(
+                        "SELECT score_earned, score_applicable, qualification, processing_status, "
+                        "explanation FROM run_companies WHERE run_id = :id"
+                    ),
+                    {"id": run_id},
+                ).one()
+                evidence = connection.execute(
+                    text("SELECT excerpt, content_quality FROM evidence WHERE id = :id"),
+                    {"id": evidence_id},
+                ).one()
+                run = connection.execute(
+                    text("SELECT status, stop_reason FROM research_runs WHERE id = :id"),
+                    {"id": run_id},
+                ).one()
+        finally:
+            engine.dispose()
+        assert row.score_earned == 4
+        assert row.score_applicable == 85
+        assert row.qualification == "unqualified"
+        assert row.processing_status == "scored"
+        assert row.explanation == "historical score"
+        assert evidence.excerpt == excerpt
+        assert evidence.content_quality == "unassessed"
+        assert run.status == "completed_partial"
+        assert run.stop_reason is None
+    finally:
+        drop_migration_database(database_url)
+
+
+def _upgrade_to(url: str, revision: str) -> None:
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    previous = os.environ.get("BUYERSCOUT_DATABASE_URL")
+    os.environ["BUYERSCOUT_DATABASE_URL"] = url
+    try:
+        config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+        command.upgrade(config, revision)
+    finally:
+        if previous is None:
+            os.environ.pop("BUYERSCOUT_DATABASE_URL", None)
+        else:
+            os.environ["BUYERSCOUT_DATABASE_URL"] = previous
 
 
 def _factory(value: object) -> object:

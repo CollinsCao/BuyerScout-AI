@@ -14,11 +14,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.persistence.errors import PersistenceError
 from app.persistence.models import (
     BuyingSignalRow,
+    CheckpointRow,
     ClaimEvidenceRow,
     ClaimRow,
     CompanyRoleRow,
     CompanyRow,
+    DiscoveryRecordRow,
     EvidenceRow,
+    FetchAttemptRow,
     IdealCustomerProfileRow,
     ProductProfileRow,
     ResearchRunRow,
@@ -205,6 +208,10 @@ class ResearchStore:
                 "component_scores": dict(row.component_scores),
                 "explanation": row.explanation,
                 "product_relevance_summary": row.product_relevance_summary,
+                "identity_status": row.identity_status,
+                "processing_status": row.processing_status,
+                "content_quality": row.content_quality,
+                "extraction_outcome": row.extraction_outcome,
             }
         )
 
@@ -301,7 +308,15 @@ class ResearchStore:
         )
         self._session.flush()
 
-    def add_search_query(self, *, run_id: UUID, iteration: int, query_text: str) -> UUID:
+    def add_search_query(
+        self,
+        *,
+        run_id: UUID,
+        iteration: int,
+        query_text: str,
+        intent: str = "role_search",
+        rationale: str = "",
+    ) -> UUID:
         """Store one issued query and return its id."""
         if self._session.get(ResearchRunRow, run_id) is None:
             message = "research run does not exist"
@@ -311,6 +326,8 @@ class ResearchStore:
             run_id=run_id,
             iteration=iteration,
             query_text=query_text,
+            intent=intent[:80] or "role_search",
+            rationale=rationale[:1000],
         )
         self._session.add(row)
         self._session.flush()
@@ -326,6 +343,7 @@ class ResearchStore:
         rank: int | None,
         provider: str,
         retrieved_at: datetime,
+        source_class: str = "unknown_source",
     ) -> None:
         """Store one provider result. The snippet is not verifying evidence."""
         self._session.add(
@@ -338,6 +356,7 @@ class ResearchStore:
                 rank=rank,
                 provider=provider,
                 retrieved_at=retrieved_at,
+                source_class=source_class,
             )
         )
         self._session.flush()
@@ -367,6 +386,10 @@ class ResearchStore:
                     "component_scores": dict(row.component_scores),
                     "explanation": row.explanation,
                     "product_relevance_summary": row.product_relevance_summary,
+                    "identity_status": row.identity_status,
+                    "processing_status": row.processing_status,
+                    "content_quality": row.content_quality,
+                    "extraction_outcome": row.extraction_outcome,
                 }
             )
             for row in rows
@@ -380,6 +403,156 @@ class ResearchStore:
             .order_by(SearchQueryRow.iteration, SearchQueryRow.id)
         )
         return [(row.id, row.iteration, row.query_text) for row in rows]
+
+    def list_search_query_details(self, run_id: UUID) -> list[tuple[int, str, str, str]]:
+        """Return iteration, text, intent, and rationale for issued queries."""
+        rows = self._session.scalars(
+            select(SearchQueryRow)
+            .where(SearchQueryRow.run_id == run_id)
+            .order_by(SearchQueryRow.iteration, SearchQueryRow.id)
+        )
+        return [(row.iteration, row.query_text, row.intent, row.rationale) for row in rows]
+
+    def list_checkpoints(self, run_id: UUID) -> list[tuple[str, int, dict[str, str]]]:
+        """Return node name, sequence, and the short state stored for each checkpoint."""
+        rows = self._session.scalars(
+            select(CheckpointRow)
+            .where(CheckpointRow.run_id == run_id)
+            .order_by(CheckpointRow.sequence)
+        )
+        return [(row.node_name, row.sequence, dict(row.state)) for row in rows]
+
+    def add_checkpoint(
+        self,
+        *,
+        run_id: UUID,
+        node_name: str,
+        sequence: int,
+        state: dict[str, str],
+    ) -> None:
+        """Store ids for one node. A repeated sequence does not create a second row."""
+        existing = self._session.scalar(
+            select(CheckpointRow).where(
+                CheckpointRow.run_id == run_id,
+                CheckpointRow.sequence == sequence,
+            )
+        )
+        if existing is not None:
+            return
+        self._session.add(
+            CheckpointRow(
+                id=uuid4(),
+                run_id=run_id,
+                node_name=node_name[:80],
+                sequence=sequence,
+                state={key: str(value)[:500] for key, value in state.items()},
+            )
+        )
+        self._session.flush()
+
+    def add_discovery_record(
+        self,
+        *,
+        run_id: UUID,
+        source_url: str,
+        publisher_domain: str,
+        source_class: str,
+        title: str,
+        lead_name: str | None,
+        outcome: str,
+        note: str,
+    ) -> None:
+        """Store a publisher or named lead that is not a confirmed company."""
+        self._session.add(
+            DiscoveryRecordRow(
+                id=uuid4(),
+                run_id=run_id,
+                source_url=source_url[:2048],
+                publisher_domain=publisher_domain[:253],
+                source_class=source_class,
+                title=title[:300],
+                lead_name=lead_name[:80] if lead_name else None,
+                outcome=outcome,
+                note=note[:300],
+            )
+        )
+        self._session.flush()
+
+    def set_discovery_lead(
+        self,
+        *,
+        run_id: UUID,
+        source_url: str,
+        lead_name: str | None,
+        outcome: str,
+        note: str,
+    ) -> None:
+        """Attach a supported organization name without turning the publisher into a company."""
+        row = self._session.scalar(
+            select(DiscoveryRecordRow).where(
+                DiscoveryRecordRow.run_id == run_id,
+                DiscoveryRecordRow.source_url == source_url[:2048],
+            )
+        )
+        if row is None:
+            return
+        row.lead_name = lead_name[:80] if lead_name else None
+        row.outcome = outcome
+        row.note = note[:300]
+        self._session.flush()
+
+    def list_discovery_records(self, run_id: UUID) -> list[DiscoveryRecordRow]:
+        """Return discovery rows for one run in insertion order."""
+        return list(
+            self._session.scalars(
+                select(DiscoveryRecordRow)
+                .where(DiscoveryRecordRow.run_id == run_id)
+                .order_by(DiscoveryRecordRow.id)
+            )
+        )
+
+    def add_fetch_attempt(
+        self,
+        *,
+        run_id: UUID,
+        company_id: UUID | None,
+        url: str,
+        error_category: str,
+        http_status: int | None,
+        robots_outcome: str,
+        redirect_outcome: str,
+        attempt_count: int,
+        elapsed_ms: int,
+        retryable: bool,
+    ) -> None:
+        """Store a sanitized fetch failure. The response body is not copied."""
+        self._session.add(
+            FetchAttemptRow(
+                id=uuid4(),
+                run_id=run_id,
+                company_id=company_id,
+                url=url[:2048],
+                error_category=error_category[:80],
+                http_status=http_status,
+                robots_outcome=robots_outcome[:32],
+                redirect_outcome=redirect_outcome[:32],
+                attempt_count=attempt_count,
+                elapsed_ms=elapsed_ms,
+                retryable=retryable,
+            )
+        )
+        self._session.flush()
+
+    def list_fetch_attempts(
+        self,
+        run_id: UUID,
+        company_id: UUID | None = None,
+    ) -> list[FetchAttemptRow]:
+        """Return sanitized fetch failures for a run, optionally one company."""
+        statement = select(FetchAttemptRow).where(FetchAttemptRow.run_id == run_id)
+        if company_id is not None:
+            statement = statement.where(FetchAttemptRow.company_id == company_id)
+        return list(self._session.scalars(statement.order_by(FetchAttemptRow.id)))
 
     def find_by_idempotency_key(self, key: str) -> ResearchRunRecord | None:
         """Return the run stored for one idempotency key."""
@@ -456,7 +629,12 @@ class ResearchStore:
             select(func.count()).select_from(SearchQueryRow).where(SearchQueryRow.run_id == run_id)
         )
         researched = self._session.scalar(
-            select(func.count()).select_from(RunCompanyRow).where(RunCompanyRow.run_id == run_id)
+            select(func.count())
+            .select_from(RunCompanyRow)
+            .where(
+                RunCompanyRow.run_id == run_id,
+                RunCompanyRow.qualification != "unprocessed",
+            )
         )
         qualified = self._session.scalar(
             select(func.count())
@@ -573,6 +751,7 @@ def _run_record(row: ResearchRunRow) -> ResearchRunRecord:
             "idempotency_key": row.idempotency_key,
             "request_hash": row.request_hash,
             "progress_stage": row.progress_stage,
+            "provider_mode": row.provider_mode,
             "created_at": row.created_at,
             "started_at": row.started_at,
             "finished_at": row.finished_at,
@@ -619,6 +798,7 @@ def _evidence_record(row: EvidenceRow) -> EvidenceRecord:
             "http_status": row.http_status,
             "provider": row.provider,
             "byte_length": row.byte_length,
+            "content_quality": row.content_quality,
         }
     )
 

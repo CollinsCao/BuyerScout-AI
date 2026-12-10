@@ -27,11 +27,10 @@ export function Shell({
   );
 }
 
-export function FixtureNotice({ text }: { text?: string }) {
+export function FixtureNotice({ text }: { text: string }) {
   return (
     <p className="rounded-md border border-[#ead9b8] bg-[#fbf6ee] px-4 py-3 text-sm leading-6 text-[#5c4316]">
-      {text ??
-        "Offline demonstration. Companies on this screen come from checked-in fixtures and are not real buyers."}
+      {text}
     </p>
   );
 }

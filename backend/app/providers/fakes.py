@@ -88,11 +88,15 @@ class FakeSearchProvider:
         else:
             message = "unknown search scenario"
             raise ProviderError(message, code="provider_upstream")
+        mode = _mode(self.scenario)
         return SearchResponse(
             provider="fake_search",
-            provider_mode="fake",
+            provider_mode=mode,
             query=request.query,
-            results=results[: request.limit],
+            results=[
+                item.model_copy(update={"provider_mode": mode})
+                for item in results[: request.limit]
+            ],
             usage=_usage("search", "fake_search"),
         )
 
@@ -120,7 +124,7 @@ class FakePageFetchProvider:
         failure = provider_failure(scenario)
         if failure is not None:
             raise failure
-        return _fetch_response(scenario, request, self._now())
+        return _fetch_response(scenario, request, self._now(), _mode(scenario))
 
 
 class FakeProcurementProvider:
@@ -188,7 +192,18 @@ def _search_result(
     )
 
 
-def _fetch_response(scenario: str, request: FetchRequest, moment: datetime) -> FetchResponse:
+def _mode(scenario: str) -> Literal["fake", "demo"]:
+    if scenario == "offline_demo":
+        return "demo"
+    return "fake"
+
+
+def _fetch_response(
+    scenario: str,
+    request: FetchRequest,
+    moment: datetime,
+    mode: Literal["fake", "demo"],
+) -> FetchResponse:
     content = "offline fixture page"
     content_type: str | None = "text/html"
     status = 200
@@ -222,7 +237,7 @@ def _fetch_response(scenario: str, request: FetchRequest, moment: datetime) -> F
         content=content,
         location=location,
         provider="fake_fetch",
-        provider_mode="fake",
+        provider_mode=mode,
         usage=_usage("fetch", "fake_fetch"),
     )
 

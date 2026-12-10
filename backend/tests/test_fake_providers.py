@@ -154,7 +154,7 @@ async def test_offline_demo_pages_stay_on_reserved_example_hosts() -> None:
         "https://atlas.example/about",
     ]
     assert third.results == []
-    assert first.provider_mode == "fake"
+    assert first.provider_mode == "demo"
     assert "headquartered in Germany" in page.content
     assert "us-presence: verified" in page.content
 

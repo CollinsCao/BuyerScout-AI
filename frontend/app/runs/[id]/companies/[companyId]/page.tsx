@@ -8,7 +8,7 @@ import { PresenceBadge, QualificationBadge } from "@/components/badges";
 import { FixtureNotice, Shell } from "@/components/shell";
 import { getCompany } from "@/lib/api";
 import { claimLabel, componentRows, formatWhen, roleLabel } from "@/lib/labels";
-import type { Company } from "@/lib/types";
+import { modeLabel, type Company } from "@/lib/types";
 import { safeHttpUrl } from "@/lib/urls";
 
 export default function CompanyRoute() {
@@ -47,11 +47,8 @@ function CompanyPage() {
   const other =
     company?.claims.filter((claim) => claim.status !== "verified" && claim.status !== "inferred") ??
     [];
-  const demoMode =
-    company?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
-
   return (
-    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
+    <Shell modeLabel={modeLabel(company?.provider_mode)}>
       <div className="space-y-6">
         <Link href={`/runs/${params.id}`} className="text-sm text-[#0c6b58] hover:underline">
           Back to the run
@@ -81,6 +78,38 @@ function CompanyPage() {
               </div>
             </div>
             <FixtureNotice text={company.fixture_notice} />
+            {company.content_quality || company.extraction_outcome ? (
+              <p className="text-sm text-[#5c6b78]">
+                Content {company.content_quality ?? "unassessed"} · extraction{" "}
+                {company.extraction_outcome ?? "not recorded"}
+              </p>
+            ) : null}
+            {company.identity_status === "provisional" ? (
+              <p className="text-sm text-[#5c6b78]">
+                Provisional identity. The name is not confirmed by a retrieved company page.
+              </p>
+            ) : null}
+            {company.identity_status === "legacy_unknown" ? (
+              <p className="text-sm text-[#5c6b78]">
+                Historical identity. The stored name is not supported by a retrieved page.
+              </p>
+            ) : null}
+            {(company.fetch_failures ?? []).length > 0 ? (
+              <section className="rounded-lg border border-[#d7dee6] bg-white px-4 py-4">
+                <h2 className="font-medium">Page retrieval</h2>
+                <ul className="mt-2 space-y-2 text-sm text-[#31404d]">
+                  {company.fetch_failures?.map((failure) => (
+                    <li key={failure.url}>
+                      {failure.error_category}
+                      {failure.http_status ? ` HTTP ${failure.http_status}` : ""} · robots{" "}
+                      {failure.robots_outcome} · redirect {failure.redirect_outcome} ·{" "}
+                      {failure.attempt_count} attempt{failure.attempt_count === 1 ? "" : "s"} ·{" "}
+                      {failure.elapsed_ms} ms
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {company.qualification_reasons.length > 0 ? (
               <section className="rounded-lg border border-[#ead9b8] bg-[#fbf6ee] px-4 py-4">
                 <h2 className="text-sm font-medium text-[#6b4e22]">Qualification gates</h2>
@@ -96,7 +125,9 @@ function CompanyPage() {
                 <div>
                   <h2 className="font-medium">Score</h2>
                   <p className="text-sm text-[#5c6b78]">
-                    {company.score_earned} of {company.score_applicable} applicable points
+                    {company.processing_status === "unprocessed" || company.score_earned == null
+                      ? "Not scored"
+                      : `${company.score_earned} of ${company.score_applicable} applicable points`}
                   </p>
                 </div>
                 <p className="font-serif text-4xl tabular-nums text-[#102018]">

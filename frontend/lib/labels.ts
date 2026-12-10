@@ -44,6 +44,7 @@ export function qualificationLabel(value: string): string {
   if (value === "qualified") return "Qualified";
   if (value === "rejected") return "Rejected";
   if (value === "unqualified") return "Not qualified";
+  if (value === "unprocessed") return "Not scored";
   return value;
 }
 
@@ -99,5 +100,6 @@ export function formatWhen(value: string | null): string {
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: "UTC",
   }).format(parsed);
 }

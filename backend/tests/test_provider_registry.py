@@ -214,9 +214,9 @@ async def test_demo_mode_restarts_the_catalog_for_each_run() -> None:
     assert registry.mode == "demo"
     assert [item.url for item in first.results][0] == "https://importer.example/catalog"
     assert [item.url for item in restarted.results] == [item.url for item in first.results]
-    assert first.provider_mode == "fake"
+    assert first.provider_mode == "demo"
     assert "headquartered in Germany" in page.content
-    assert page.provider_mode == "fake"
+    assert page.provider_mode == "demo"
 
 
 def test_app_startup_rejects_live_mode_without_a_socket(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 # BuyerScout AI — Security and cost controls
 
-Status: Phase 3 implements the URL policy below. Phase 7 keeps the dashboard on the local machine. It does not open live connections.
-Last updated: 2026-12-07.
+Status: Phase 8 pins the live direct fetch to a validated address. Live mode stays off unless it is set and the required credentials are present. The dashboard stays on the local machine.
+Last updated: 2026-12-08.
 Related: [ARCHITECTURE.md](ARCHITECTURE.md), [DATA_SOURCES.md](DATA_SOURCES.md).
 
 ## Credentials
@@ -43,9 +43,15 @@ Response bodies are capped at 1,000,000 bytes. URLs longer than 2,048 characters
 
 Phase 3 checks the URL before a fake fetch adapter is called. The check covers the scheme, embedded credentials, malformed hosts, decimal, octal, and hexadecimal IPv4 literals, IPv4-mapped and compatible IPv6 forms, NAT64 prefixes, loopback, private, shared (including carrier-grade NAT), link-local, multicast, reserved, and other non-global addresses, metadata hostnames, and the denylist. Every redirect is checked again. Python 3.12 does not mark `100.64.0.0/10` as private, so the policy blocks that network explicitly and also requires a global unicast address.
 
-Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses. This phase does not open the connection, so it does not by itself stop a DNS rebinding window between check and connect. Passing the pin to the adapter does not close that window.
+Hostname validation alone is not complete SSRF protection. A public name can resolve to a private address, and a later lookup can change. The policy therefore uses an injected resolver and rejects the URL when any returned address is non-public. The accepted hop is copied into a frozen `ConnectionTarget` on the fetch request: original URL, scheme, hostname, port, and pinned IP addresses.
 
-A future live transport must bind the check to the socket:
+The live direct fetcher binds that pin to the socket. httpcore 1.0.9 accepts `network_backend` on `AsyncConnectionPool`. The custom backend ignores the hostname argument and dials the first pinned address. The HTTP Host header and TLS server name stay on the original hostname. TLS verification stays on. Redirects are not followed by the adapter. The registry validates and pins every next hop. Retries resolve DNS again. If this httpcore build has no `network_backend` parameter, direct fetch fails closed. [adr/005-pinned-live-fetch.md](adr/005-pinned-live-fetch.md) records that choice.
+
+The direct fetcher also reads `robots.txt` on the same pin before the page. The cache key is `scheme://host:port`, so two origins on the same hostname do not share a policy. HTTP 404 means the site published no policy and the page may be fetched. A disallow, a redirect, HTTP 401/403, any other robots failure, or an HTML robots body blocks the page. The denial sets `fallback_allowed` false. The registry also refuses Firecrawl for `fetch_blocked`, `provider_auth`, and HTTP 401/403. Firecrawl is eligible only after `provider_timeout` or `provider_upstream` on a page that was allowed. Firecrawl fetches on its own network, so the local pin does not constrain it. That path stays off unless `BUYERSCOUT_FIRECRAWL_ENABLED` is set, and a response without a matching source URL and a final URL is rejected.
+
+The client sets `trust_env` false and `proxy` none, so `HTTP_PROXY` and `HTTPS_PROXY` are not used. Response bytes are capped after httpx decodes gzip. There is no separate compression-ratio cap. HTML text extraction uses `html.parser` and drops `script`, `style`, `noscript`, and `template` content before any model call. An unclosed skipped element drops the remainder of the page.
+
+A live transport must keep these rules:
 
 1. Call the policy immediately before each connection.
 2. Connect to one pinned address. Do not resolve the hostname again for that attempt.
@@ -74,7 +80,7 @@ The direct client identifies itself with a project user-agent, does not use cook
 - Live mode is off unless `BUYERSCOUT_LIVE_MODE` is enabled.
 - Demo mode is off unless `BUYERSCOUT_DEMO_MODE` is enabled. The checked-in catalog is not the default fake-provider result, and those providers do not open a socket.
 - Fixture mode uses checked-in data and cannot call live adapters.
-- Each run copies the budget table and stops when a counter is exhausted. MVP settings may lower a limit and may not raise it above the documented default.
+- Each run copies the budget table and stops when a counter is exhausted. MVP settings may lower a limit and may not raise it above the documented default. `ProviderRun` is the only path that reserves an attempt. A retry counts. A cancellation does not refund an attempt that already started. The live smoke uses a smaller budget than an ordinary research run.
 - HTTP 429 waits for `Retry-After` only inside the remaining run time, and never for more than 30 seconds.
 - Usage counters are persisted even when dollar prices are unknown.
 - Tests construct fakes. A test that needs a live adapter is not part of the default suite.

@@ -9,6 +9,7 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from app.workflow.extraction import extract_company_facts, urls_in_text
+from app.workflow.sources import supported_organization_names
 
 
 class LlmMessage(BaseModel):
@@ -59,8 +60,14 @@ class LlmTimeoutError(LlmProviderError):
 class LlmResponseError(LlmProviderError):
     """The provider response did not match the task schema."""
 
-    def __init__(self, message: str = "LLM provider returned an invalid schema") -> None:
+    def __init__(
+        self,
+        message: str = "LLM provider returned an invalid schema",
+        *,
+        usage: LlmUsage | None = None,
+    ) -> None:
         super().__init__(message, code="llm_schema_invalid", retryable=False)
+        self.usage = usage
 
 
 @dataclass
@@ -181,7 +188,10 @@ def _offline_payload(task: str, messages: list[LlmMessage]) -> dict[str, object]
         return {"queries": []}
     document = _text(data.get("document"))
     if task == "extract_candidates":
-        return {"urls": urls_in_text(document)}
+        return {
+            "urls": urls_in_text(document),
+            "organization_names": supported_organization_names(document),
+        }
     if task == "extract_company":
         return extract_company_facts(document).model_dump()
     message = f"unsupported task {task}"

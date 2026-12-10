@@ -21,3 +21,4 @@ class ProviderError(Exception):
         self.retryable = retryable
         self.status_code = status_code
         self.retry_after_seconds = retry_after_seconds
+        self.fallback_allowed = True

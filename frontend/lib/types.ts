@@ -20,9 +20,46 @@ export type ResearchRun = {
   industry_id: string;
   industry_pack_version: number;
   industry_pack_hash: string;
-  provider_mode: "fake";
+  provider_mode: ProviderMode;
   fixture_notice: string;
   progress: ResearchProgress;
+  queries?: SearchQueryRecord[];
+  discovery_records?: DiscoveryRecord[];
+  checkpoints?: CheckpointRecord[];
+};
+
+export type CheckpointRecord = {
+  node_name: string;
+  sequence: number;
+  state: Record<string, string>;
+};
+
+export type SearchQueryRecord = {
+  iteration: number;
+  text: string;
+  intent: string;
+  rationale: string;
+};
+
+export type DiscoveryRecord = {
+  source_url: string;
+  publisher_domain: string;
+  source_class: string;
+  title: string;
+  lead_name: string | null;
+  outcome: string;
+  note: string;
+};
+
+export type FetchFailure = {
+  url: string;
+  error_category: string;
+  http_status: number | null;
+  robots_outcome: string;
+  redirect_outcome: string;
+  attempt_count: number;
+  elapsed_ms: number;
+  retryable: boolean;
 };
 
 export type Evidence = {
@@ -53,17 +90,30 @@ export type Company = {
   geographies: string[];
   buyer_roles: string[];
   qualification: string;
-  score_earned: number;
-  score_applicable: number;
+  score_earned: number | null;
+  score_applicable: number | null;
   normalized_score: string;
   score_breakdown: Record<string, number>;
   qualification_reasons: string[];
   evidence: Evidence[];
   buying_signals: BuyingSignal[];
   claims: Claim[];
-  provider_mode: "fake";
+  provider_mode: ProviderMode;
   fixture_notice: string;
+  identity_status?: "provisional" | "confirmed" | "legacy_unknown";
+  fetch_failures?: FetchFailure[];
+  processing_status?: "scored" | "unprocessed";
+  content_quality?: string | null;
+  extraction_outcome?: string | null;
 };
+
+export type ProviderMode = "fake" | "demo" | "live";
+
+export function modeLabel(mode: ProviderMode | undefined): string {
+  if (mode === "demo") return "Offline demo";
+  if (mode === "live") return "Live discovery";
+  return "Not live discovery";
+}
 
 export type Industry = {
   id: string;

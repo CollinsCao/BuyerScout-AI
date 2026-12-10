@@ -188,7 +188,7 @@ async def test_create_returns_before_the_offline_demo_finishes(
     assert created.json()["status"] == "queued"
     assert run_id != second_id
     assert status["status"] == "completed"
-    assert status["stop_reason"] == "no_new_domains"
+    assert status["stop_reason"] == "iterations_exhausted"
     assert "This shortlist is the offline demonstration catalog" in str(status["fixture_notice"])
     assert "not real buyers" in str(status["fixture_notice"])
     assert "This shortlist is the offline demonstration catalog" in str(
@@ -203,6 +203,27 @@ async def test_create_returns_before_the_offline_demo_finishes(
     assert status["progress"]["provider_usage"]["search"] == 3
     assert second_status["progress"]["provider_usage"]["search"] == 3
     assert "Harbor Appliance Imports" in second_names
+
+
+@pytest.mark.asyncio
+async def test_a_finished_demo_run_stays_labeled_demo(
+    api_client: _Client,
+) -> None:
+    _enable_demo(api_client)
+    created = await api_client.post("/api/v1/research-runs", json=_body())
+    run_id = created.json()["id"]
+    await _wait(api_client, run_id)
+    settings = api_client.app.state.settings
+    assert isinstance(settings, Settings)
+    settings.demo_mode = False
+    settings.live_mode = False
+    api_client.app.state.providers = build_providers(settings)
+    status = await api_client.get(f"/api/v1/research-runs/{run_id}")
+
+    assert status.status_code == 200
+    assert status.json()["provider_mode"] == "demo"
+    assert "This shortlist is the offline demonstration catalog" in status.json()["fixture_notice"]
+    assert "not real buyers" in status.json()["fixture_notice"]
 
 
 @pytest.mark.asyncio
@@ -555,14 +576,14 @@ async def test_a_duplicate_insert_returns_the_original_run(api_client: _Client) 
     limits = _limits(None)
     digest = _request_hash(body)
     factory = api_client.app.state.session_factory
-    first, inserted = _insert_run(factory, pack, body, product, limits, "dup-key", digest)
-    second, again = _insert_run(factory, pack, body, product, limits, "dup-key", digest)
+    first, inserted = _insert_run(factory, pack, body, product, limits, "dup-key", digest, "fake")
+    second, again = _insert_run(factory, pack, body, product, limits, "dup-key", digest, "fake")
 
     assert inserted is True
     assert again is False
     assert second.id == first.id
     with pytest.raises(APIError, match="different request") as caught:
-        _insert_run(factory, pack, body, product, limits, "dup-key", "a" * 64)
+        _insert_run(factory, pack, body, product, limits, "dup-key", "a" * 64, "fake")
     assert caught.value.status_code == 409
     stored = await api_client.get(f"/api/v1/research-runs/{first.id}")
     assert stored.json()["status"] == "queued"

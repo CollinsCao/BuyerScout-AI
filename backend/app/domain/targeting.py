@@ -45,6 +45,20 @@ _SYSTEM_PROMPT = (
     "Do not invent specifications, companies, or roles."
 )
 _PROMPT_VERSION = "phase2-v1"
+_INTENT_ORDER = (
+    "wholesale_catalog",
+    "distributor_listing",
+    "dealer_network",
+    "wholesale_account",
+    "supplier_partnership",
+    "private_label",
+    "distribution_operations",
+    "purchasing_organization",
+    "official_company",
+    "role_search",
+    "lead_resolution",
+    "competitor_research",
+)
 
 
 class _AttributeDraft(BaseModel):
@@ -83,6 +97,8 @@ class _QueryDraft(BaseModel):
 
     text: str
     purpose: Literal["buyer_discovery", "competitor_research"]
+    intent: str = "role_search"
+    rationale: str = ""
 
 
 class _PlanPayload(BaseModel):
@@ -97,6 +113,8 @@ async def generate_targeting(
     llm: LlmProvider,
     *,
     timeout_seconds: float = 60,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"] = "fake_provider",
+    model_name: str | None = None,
 ) -> TargetingResult:
     """Validate one request and return a profile, an ICP, and a search plan."""
     _validate_against_pack(product, pack)
@@ -122,11 +140,11 @@ async def generate_targeting(
         user_message,
         timeout_seconds,
     )
-    profile = _profile(product, pack, interpreted)
-    icp = _icp(product, pack, profile, icp_payload)
+    profile = _profile(product, pack, interpreted, analysis_source, model_name)
+    icp = _icp(product, pack, profile, icp_payload, analysis_source, model_name)
     plan = _search_plan(pack, profile, icp, plan_payload)
     return TargetingResult(
-        analysis_source="fake_provider",
+        analysis_source=analysis_source,
         industry_id=pack.id,
         industry_pack_version=pack.version,
         industry_pack_hash=pack.content_hash,
@@ -169,8 +187,7 @@ def _user_message(product: ProductInput, pack: IndustryPack) -> list[LlmMessage]
         "characteristics": product.characteristics,
         "exclusions": product.exclusions,
         "allowed_categories": [
-            {"id": category.id, "terms": category.terms}
-            for category in pack.product_categories
+            {"id": category.id, "terms": category.terms} for category in pack.product_categories
         ],
         "allowed_roles": [role.id for role in pack.roles],
     }
@@ -223,6 +240,8 @@ def _profile(
     product: ProductInput,
     pack: IndustryPack,
     payload: _InterpretPayload,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
 ) -> ProductProfile:
     description = product.product_description
     category_id, category_knowledge = _category(payload.category_id, description, pack)
@@ -276,7 +295,7 @@ def _profile(
         use_cases=use_cases,
         assumptions=[note for note in payload.assumptions if _contains(description, note)],
         uncertainties=_unique(uncertainties),
-        provenance=_provenance(),
+        provenance=_provenance(analysis_source, model_name),
     )
 
 
@@ -313,6 +332,8 @@ def _icp(
     pack: IndustryPack,
     profile: ProductProfile,
     payload: _IcpPayload,
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
 ) -> IdealCustomerProfile:
     if product.buyer_categories:
         roles = list(product.buyer_categories)
@@ -342,12 +363,10 @@ def _icp(
         exclusion_criteria=exclusions,
         keywords=keywords,
         assumptions=[
-            note
-            for note in payload.assumptions
-            if _contains(product.product_description, note)
+            note for note in payload.assumptions if _contains(product.product_description, note)
         ],
         uncertainties=uncertainties,
-        provenance=_provenance(),
+        provenance=_provenance(analysis_source, model_name),
     )
 
 
@@ -371,9 +390,7 @@ def _search_plan(
 ) -> SearchPlan:
     roles = {role.id: role for role in pack.roles}
     buyer_roles = [
-        roles[role_id]
-        for role_id in icp.buyer_categories
-        if roles[role_id].buyer_compatible
+        roles[role_id] for role_id in icp.buyer_categories if roles[role_id].buyer_compatible
     ]
     product_name = _product_label(profile.category_id, pack)
     geography = _geography_text(icp.geography)
@@ -381,7 +398,12 @@ def _search_plan(
     seen: set[str] = set()
     duplicates = 0
 
-    def add(text: str, purpose: Literal["buyer_discovery", "competitor_research"]) -> None:
+    def add(
+        text: str,
+        purpose: Literal["buyer_discovery", "competitor_research"],
+        intent: str,
+        rationale: str,
+    ) -> None:
         nonlocal duplicates
         cleaned = " ".join(text.split())
         if not cleaned or len(cleaned) > 300:
@@ -389,8 +411,11 @@ def _search_plan(
         folded = cleaned.casefold()
         if any(word.casefold() in folded for word in pack.search.negative_keywords):
             return
-        if purpose == "buyer_discovery":
+        if purpose == "buyer_discovery" and intent == "role_search":
             if not any(role.label.casefold() in folded for role in buyer_roles):
+                return
+        elif purpose == "buyer_discovery":
+            if product_name.casefold() not in folded:
                 return
         elif not _is_competitor_query(folded, buyer_roles):
             return
@@ -398,17 +423,35 @@ def _search_plan(
             duplicates += 1
             return
         seen.add(folded)
-        accepted.append(SearchQuery(text=cleaned, purpose=purpose))
+        accepted.append(
+            SearchQuery(
+                text=cleaned,
+                purpose=purpose,
+                intent=intent or "role_search",
+                rationale=" ".join(rationale.split())[:300],
+            )
+        )
 
     for template in pack.search.query_templates:
-        if template.purpose == "buyer_discovery":
+        if template.purpose == "buyer_discovery" and template.intent != "role_search":
+            add(
+                template.text.format(product=product_name, role="", geography=geography),
+                "buyer_discovery",
+                template.intent,
+                template.rationale,
+            )
+        elif template.purpose == "buyer_discovery":
             for role in buyer_roles:
-                rendered = template.text.format(
-                    product=product_name,
-                    role=role.label,
-                    geography=geography,
+                add(
+                    template.text.format(
+                        product=product_name,
+                        role=role.label,
+                        geography=geography,
+                    ),
+                    "buyer_discovery",
+                    "role_search",
+                    template.rationale,
                 )
-                add(rendered, "buyer_discovery")
         elif template.purpose == "competitor_research" and "competitor" in icp.buyer_categories:
             add(
                 template.text.format(
@@ -417,9 +460,13 @@ def _search_plan(
                     geography=geography,
                 ),
                 "competitor_research",
+                template.intent or "competitor_research",
+                template.rationale,
             )
     for draft in payload.queries:
-        add(draft.text, draft.purpose)
+        add(draft.text, draft.purpose, draft.intent or "role_search", draft.rationale)
+    rank = {name: index for index, name in enumerate(_INTENT_ORDER)}
+    accepted.sort(key=lambda query: rank.get(query.intent, len(rank)))
     limit = min(pack.search.max_queries, MAX_SEARCH_QUERIES)
     truncated = len(accepted) > limit
     return SearchPlan(
@@ -481,13 +528,17 @@ def _unique(values: list[str]) -> list[str]:
     return result
 
 
-def _provenance() -> Provenance:
+def _provenance(
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"],
+    model_name: str | None,
+) -> Provenance:
+    live = analysis_source == "live_provider"
     return Provenance(
-        extractor_kind="rule",
-        name="product-intelligence",
+        extractor_kind="llm" if live else "rule",
+        name="anthropic" if live else "product-intelligence",
         version="1",
-        model=None,
-        prompt_version=_PROMPT_VERSION,
+        model=model_name if live else None,
+        prompt_version="phase8-v1" if live else _PROMPT_VERSION,
         schema_version="1",
-        analysis_source="fake_provider",
+        analysis_source=analysis_source,
     )

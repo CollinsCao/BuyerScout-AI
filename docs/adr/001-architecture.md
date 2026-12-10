@@ -25,7 +25,7 @@ The team considered a microservice split, a multi-agent swarm, a queue and cache
 
 The hard product problems are evidence integrity, source control, and an explainable buyer decision. A single process can host those concerns with typed modules and still be understood end to end. A queue, a vector index, or a service split would add failure modes before the discovery loop has proved itself on fixtures.
 
-LangGraph is limited to workflow state and transitions. That gives a visible run graph and a place to resume from the last persisted node without a second orchestration platform.
+LangGraph is limited to workflow state and transitions. That gives a visible run graph. Persisted checkpoints record ids and counts for the active run. They do not resume a run after a restart, and they are not a second orchestration platform.
 
 Deterministic deduplication and scoring keep tests reproducible. The same fixtures must yield the same ranking without a model call.
 

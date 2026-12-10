@@ -10,7 +10,7 @@ import { FixtureNotice, Shell } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { canExport, cancelRun, exportUrl, getRun, isTerminal, listCompanies } from "@/lib/api";
 import { stageLabel, stopReasonLabel } from "@/lib/labels";
-import type { Company, ResearchRun } from "@/lib/types";
+import { modeLabel, type Company, type ResearchRun } from "@/lib/types";
 
 export default function RunRoute() {
   return (
@@ -162,16 +162,19 @@ function RunPage() {
   }
 
   const qualified = companies.filter((company) => company.qualification === "qualified");
-  const held = companies.filter((company) => company.qualification !== "qualified");
+  const unprocessed = companies.filter(
+    (company) =>
+      company.qualification === "unprocessed" || company.processing_status === "unprocessed",
+  );
+  const held = companies.filter(
+    (company) => company.qualification !== "qualified" && !unprocessed.includes(company),
+  );
   const progress = run?.progress;
   const researched = progress?.companies_researched ?? 0;
   const qualifiedTotal = progress?.qualified_companies ?? 0;
   const heldTotal = Math.max(researched - qualifiedTotal, 0);
-  const demoMode =
-    run?.fixture_notice.includes("This shortlist is the offline demonstration catalog") ?? false;
-
   return (
-    <Shell modeLabel={demoMode ? "Offline demo" : "Not live discovery"}>
+    <Shell modeLabel={modeLabel(run?.provider_mode)}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -197,7 +200,11 @@ function RunPage() {
             ) : null}
           </div>
         </div>
-        <FixtureNotice text={run?.fixture_notice} />
+        {run ? (
+          <FixtureNotice text={run.fixture_notice} />
+        ) : (
+          <p className="text-sm text-[#5c6b78]">Loading the research run.</p>
+        )}
         {error ? (
           <p className="rounded-md border border-[#e7c1c1] bg-[#fdf6f6] px-4 py-3 text-sm text-[#8d2b2b]">
             {error}
@@ -209,6 +216,44 @@ function RunPage() {
           <Metric label="Companies researched" value={String(researched)} />
           <Metric label="Qualified" value={String(qualifiedTotal)} />
         </section>
+        {run?.error_code ? (
+          <p className="text-sm text-[#8d2b2b]">Run error: {run.error_code}</p>
+        ) : null}
+        {progress ? (
+          <p className="text-xs text-[#5c6b78]">
+            Usage search {progress.provider_usage.search ?? 0}, fetch{" "}
+            {progress.provider_usage.fetch ?? 0}, llm {progress.provider_usage.llm ?? 0}
+            {progress.provider_usage.llm_input_tokens !== undefined
+              ? `, input tokens ${progress.provider_usage.llm_input_tokens}`
+              : ""}
+            {progress.provider_usage.search_reported_credits !== undefined
+              ? `, search credits ${progress.provider_usage.search_reported_credits}`
+              : ""}
+            {progress.provider_usage.fetch_failures !== undefined
+              ? `, fetch failures ${progress.provider_usage.fetch_failures}`
+              : ""}
+            . Dollar cost is not estimated.
+          </p>
+        ) : null}
+        {(run?.queries ?? []).length > 0 ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Executed searches</h2>
+              <p className="text-sm text-[#5c6b78]">Intent and rationale are stored with each query.</p>
+            </div>
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.queries?.map((query) => (
+                <li key={`${query.iteration}-${query.text}`} className="px-4 py-3 text-sm">
+                  <p className="font-medium">
+                    Iteration {query.iteration} · {query.intent}
+                  </p>
+                  <p className="text-[#31404d]">{query.text}</p>
+                  {query.rationale ? <p className="text-[#5c6b78]">{query.rationale}</p> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {run && isTerminal(run.status) && researched > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-[#5c6b78]">
@@ -274,6 +319,66 @@ function RunPage() {
             </p>
           ) : (
             <CompanyTable runId={runId} companies={held} showReasons />
+          )}
+        </section>
+        {unprocessed.length > 0 ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Discovered, not scored</h2>
+              <p className="text-sm text-[#5c6b78]">
+                These candidates were found before the run stopped. They have no score and no fabricated evidence.
+              </p>
+            </div>
+            <CompanyTable runId={runId} companies={unprocessed} showReasons />
+          </section>
+        ) : null}
+        {(run?.checkpoints ?? []).some((item) => item.state.feedback_observation) ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Iteration notes</h2>
+              <p className="text-sm text-[#5c6b78]">
+                Search feedback and remaining budgets. Provider payloads are not stored here.
+              </p>
+            </div>
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.checkpoints
+                ?.filter((item) => item.state.feedback_observation)
+                .map((item) => (
+                  <li key={item.sequence} className="px-4 py-3 text-sm">
+                    <p className="font-medium">
+                      {item.state.feedback_observation}
+                      {item.state.feedback ? ` · next ${item.state.feedback}` : ""}
+                    </p>
+                    <p className="text-[#5c6b78]">
+                      Search remaining {item.state.search_remaining ?? "0"}, fetch remaining{" "}
+                      {item.state.fetch_remaining ?? "0"}, llm remaining {item.state.llm_remaining ?? "0"}
+                    </p>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ) : null}
+        <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+          <div className="border-b border-[#e1e7ed] px-4 py-4">
+            <h2 className="font-medium">Discovery sources</h2>
+            <p className="text-sm text-[#5c6b78]">
+              Directories, trade-data pages, and reports stay here. They are not verified buyers.
+            </p>
+          </div>
+          {(run?.discovery_records ?? []).length === 0 ? (
+            <p className="px-4 py-8 text-sm text-[#5c6b78]">No discovery sources recorded.</p>
+          ) : (
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.discovery_records?.map((record) => (
+                <li key={`${record.source_url}-${record.lead_name ?? ""}`} className="px-4 py-3 text-sm">
+                  <p className="font-medium">{record.title}</p>
+                  <p className="text-[#5c6b78]">
+                    {record.source_class} · {record.publisher_domain} · {record.outcome}
+                    {record.lead_name ? ` · lead ${record.lead_name}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>

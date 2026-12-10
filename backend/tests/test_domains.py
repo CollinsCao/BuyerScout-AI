@@ -44,6 +44,19 @@ def test_packaged_snapshot_is_versioned_and_offline() -> None:
     assert suffix_section("buyer.example") == "default"
     assert registrable_domain("www.ck") == "www.ck"
     assert registrable_domain("bar.foo.ck") == "bar.foo.ck"
+    assert registrable_domain("shop.example.com.au") == "example.com.au"
+    assert registrable_domain("shop.example.co.jp") == "example.co.jp"
+    assert registrable_domain("app.github.io") == "app.github.io"
+    assert registrable_domain("bucket.s3.amazonaws.com") == "bucket.s3.amazonaws.com"
+    assert company_key(
+        registrable_domain("north.github.io"),
+        "Shared Host",
+        "https://north.github.io/",
+    ) != company_key(
+        registrable_domain("south.github.io"),
+        "Shared Host",
+        "https://south.github.io/",
+    )
 
 
 def test_private_suffixes_do_not_merge_unrelated_hosts() -> None:

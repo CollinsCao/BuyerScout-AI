@@ -1,7 +1,7 @@
 # BuyerScout AI — Architecture
 
-Status: Phase 2 contracts added. Company discovery is not implemented.
-Last updated: 2026-12-02.
+Status: Phase 8 live-provider engineering is validated. Real-world buyer-discovery effectiveness is not established. Firecrawl and SAM.gov remain disabled and were not called.
+Last updated: 2026-12-09.
 Decision record: [adr/001-architecture.md](adr/001-architecture.md).
 
 This document is the single source for data contracts, score weights, budgets, and API shapes. Other documents point here instead of restating those tables.
@@ -134,10 +134,10 @@ The workflow is one LangGraph state machine. Nodes are ordinary functions with e
 | --- | --- | --- |
 | 1 | `interpret_product` | LLM task, schema-validated |
 | 2 | `build_icp` | LLM task constrained by the industry pack, then schema validation |
-| 3 | `plan_queries` | LLM proposes queries from pack templates and ICP keywords; code drops empty and duplicate queries |
-| 4 | `search` | `SearchProvider` |
+| 3 | `plan_queries` | Pack templates for several commercial intents, then LLM drafts; code drops empty, duplicate, and off-intent queries |
+| 4 | `search` | `SearchProvider`. Text classification separates a publisher from a buyer candidate |
 | 5 | `extract_candidates` | LLM extraction; code keeps only candidates whose URL is in the search results |
-| 6 | `resolve_entities` | Deterministic |
+| 6 | `resolve_entities` | Deterministic. A discovery or report publisher is not a company |
 | 7 | `fetch_sources` | `PageFetchProvider` and, when relevant, `ProcurementProvider` |
 | 8 | `extract_company` | LLM extraction bound to fetched documents |
 | 9 | `verify_evidence` | Deterministic integrity checks |
@@ -162,6 +162,14 @@ LLM task names are fixed: `interpret_product`, `build_icp`, `plan_queries`, `ext
 | Invalid product or pack output | `failed` |
 
 `completed` with zero companies is valid. The workflow must not create filler companies.
+
+After a search, deterministic code chooses the next query from what that batch returned. A supported organization name with no buyer website inserts one lead-resolution query. A batch of only market reports, only directories, failed page fetches, or insufficient qualification evidence promotes a different unused commercial intent from the pack and records why. The inserted or promoted query uses the same search budget. An equivalent query is not repeated. The ordinary ceilings stay 12 searches, 40 LLM calls, 3 iterations, and 600 seconds. The smoke configuration uses its 2-search budget across at most 2 iterations. Refinement does not add an LLM call.
+
+### Source class and identity
+
+A search result is classified from its title and snippet as `potential_buyer_website`, `discovery_source`, `contextual_source`, `irrelevant_source`, or `unknown_source`. The class is not a domain blacklist. Market outlooks, market-size forecasts, industry statistics, and product roundups are contextual. A discovery, contextual, or irrelevant publisher is stored as a discovery record. It is not a company. An unknown source can still be fetched, after a likely commercial page. A named lead is stored only when the text supports an organization name. A fused list marker is a provisional normalization, and a product-category phrase is not an organization. The original snippet is kept. Resolving a supported lead spends a search. A snippet never verifies a claim.
+
+`unknown_source` and `potential_buyer_website` can become a provisional company. The provisional name is the registrable domain, or `Unconfirmed organization` when there is no domain. The search title is not a verified name. `identity_status` becomes `confirmed` only after a retrieved page excerpt contains the canonical name. A supported organization name is a multi-word name with a commercial suffix, or an explicit lead label, written in the source text. Instruction text and a single ambiguous token do not name a company. `legacy_unknown` is an older row whose stored name is not supported by a retrieved page. Scores, evidence, qualification, and the run outcome stay as they were.
 
 ## 6. Agent state
 
@@ -270,7 +278,7 @@ A `direct` signal cites a procurement notice or a page that states a purchase, b
 
 ### Checkpoint
 
-`run_id`, `node_name`, `sequence`, and a JSON state of ids. Writing a checkpoint is idempotent on `(run_id, sequence)`.
+`run_id`, `node_name`, `sequence`, and a JSON state of ids and counts. The research workflow writes one row after planning, after each search, and after the terminal save. Writing is idempotent on `(run_id, sequence)`. Page bodies, credentials, and raw provider payloads are not copied into the checkpoint. These rows do not resume a run. A restart marks an unfinished run failed. A run created before this writer has no checkpoint rows. That absence is historical, not a missing company.
 
 ## 8. Evidence and provenance
 
@@ -359,7 +367,7 @@ Use the strongest eligible group. Additional signals are listed in the explanati
 
 Start at 0 and add points, with a cap of 10:
 
-- +4 when a page extract from the company registrable domain has a content hash.
+- +4 when a page extract from the company registrable domain has a content hash and its content is substantive. A boilerplate or insufficient page scores 0 for this term. HTTP 200 and a content hash are not commercial evidence. Stored historical scores are not recomputed.
 - +3 when at least two material claims are verified.
 - +2 when verified evidence comes from at least two registrable domains.
 - +1 when every cited evidence row has `retrieved_at`.
@@ -446,11 +454,11 @@ Ports return typed objects or a typed provider error. They do not return raw SDK
 | `ProcurementProvider` | `search_opportunities(query, posted_from, posted_to, limit)` | SAM.gov for federal notices |
 | `LlmProvider` | `complete_structured(task, schema, messages, timeout)` | Anthropic when live; fixture fake in tests |
 
-The Phase 3 ports take a validated request object: `SearchRequest`, `FetchRequest`, and `ProcurementRequest`. Responses keep the provider name, a `provider_mode` of `fake` for every offline result, the source URL the provider returned, and the retrieval time. Adapters do not invent URLs or source metadata.
+The Phase 3 ports take a validated request object: `SearchRequest`, `FetchRequest`, and `ProcurementRequest`. Responses keep the provider name, `provider_mode` (`fake`, `demo`, or `live`), the source URL the provider returned, and the retrieval time. Adapters do not invent URLs or source metadata. A research run stores the mode that created it. Later reads use that stored value.
 
-`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. The accepted hop is copied into a frozen `ConnectionTarget` on `FetchRequest.connection`: original URL, scheme, hostname, port, and pinned IP addresses. Adapters do not follow redirects. A live transport added later must connect to one of those pinned addresses, keep the original hostname for the Host header and TLS server name, and obtain a new target for every redirect. This phase does not open that connection. The policy is not complete SSRF protection.
+`PageFetchProvider` receives a URL only after the SSRF and denylist policy accepts it. The accepted hop is copied into a frozen `ConnectionTarget` on `FetchRequest.connection`: original URL, scheme, hostname, port, and pinned IP addresses. Adapters do not follow redirects. The live direct fetcher connects to one pinned address, keeps the original hostname for the Host header and TLS server name, and the registry obtains a new target for every redirect. [adr/005-pinned-live-fetch.md](adr/005-pinned-live-fetch.md) records the httpcore pin. Firecrawl does not inherit that pin.
 
-Live adapter classes arrive in Phase 8. The composition root constructs them only when live mode is enabled and the required credentials are present. In Phase 3, live mode raises `live_providers_disabled` before any adapter factory runs. It does not fall back to a fake. The default composition root injects fakes when live mode is off.
+The composition root constructs live adapters only when live mode is enabled and `require_live_credentials` succeeds. Missing required credentials, an unknown model id, or live mode combined with demo mode raises `live_providers_disabled` before an adapter factory runs. It does not fall back to a fake. The default composition root injects fakes when live mode is off. Demo mode labels catalog responses `demo`.
 
 Capability details that still need vendor confirmation are listed in [DATA_SOURCES.md](DATA_SOURCES.md). Ports stay stable if a vendor path changes; the adapter owns the vendor schema.
 
@@ -546,6 +554,8 @@ CSV columns: `company_name`, `primary_domain`, `qualification`, `score`, `roles`
 | HTTP 400, 401, 403, or 404 | Do not retry. Record the provider error. |
 | HTTP 429 `Retry-After` | Wait up to 30 seconds and only inside the remaining run budget. |
 | SSRF or denylist rejection | Record `fetch_blocked` and continue with other URLs. |
+| Website HTTP 401 or 403 | Record `website_access_denied` on the fetch attempt. This is not a Tavily or Anthropic authentication failure. |
+| `robots.txt` denial | Record `robots_denied` and do not fetch the page. Do not use Firecrawl to bypass it. |
 | LLM schema invalid twice | Discard the item, or fail the run for product and ICP steps. |
 | Budget hit | Stop with the status table in section 5. Keep companies already written. |
 | Process crash | On the next startup this process marks leftover `queued` and `running` runs `failed` with `process_interrupted`. It does not resume them. Automatic resume is not an MVP feature. |
@@ -579,11 +589,11 @@ The 14-day figure is the default `reverify_after_days` in the pack freshness pol
 
 Settings may lower these defaults. They must not raise them above a server-side ceiling equal to the defaults during the MVP.
 
-Phase 3 counts provider attempts against that table. A search call uses `max_search_queries`. An LLM call uses `max_llm_calls`. A page fetch uses `max_pages_per_company * max_discovered_companies`. A procurement call uses `max_search_queries`, because the table has no separate procurement cap and this phase does not add one. There is no dollar price. Each attempt, including a retry, consumes one unit and is not refunded. A started attempt is settled once when the provider raises, when an unexpected exception escapes, or when the task is cancelled. Cancellation does not continue the retry loop and does not refund the attempt. A reservation released before the call starts is not an attempt. A URL-policy rejection made before the adapter is called does not consume the fetch budget.
+Phase 3 counts provider attempts against that table. A search call uses `max_search_queries`. An LLM call uses `max_llm_calls`. A page fetch uses `max_pages_per_company * max_discovered_companies`. A procurement call uses `max_search_queries`, because the table has no separate procurement cap and this phase does not add one. There is no dollar price. Each attempt, including a retry, consumes one unit and is not refunded. A started attempt is settled once when the provider raises, when an unexpected exception escapes, or when the task is cancelled. Cancellation does not continue the retry loop and does not refund the attempt. A reservation released before the call starts is not an attempt. When another useful search iteration remains and more than one fetch unit is left, the workflow leaves one unit unused and does not start a retry of a lower-priority page. That choice does not raise the ceiling. A URL-policy rejection made before the adapter is called does not consume the fetch budget.
 
 The ledger belongs to one `ProviderRun` from `open_run`. Concurrent calls on that run share its lock and cannot pass the ceiling together. Another run has another ledger. The registry does not keep a process-wide ledger. A run may lower a limit. It cannot raise one above the limits approved for that registry. A search or procurement request whose `run_id` differs from the owning run is rejected before a provider call. A request with no `run_id` is assigned the owning run's id.
 
-`max_runtime_seconds` is that run's monotonic deadline. The composition root passes it into retry admission and retry waits. It is not the per-request timeout. `timeout_seconds` on a request, bounded by the 5-second connect and 20-second read ceilings, is what stops an in-flight call. The run deadline does not cancel a call that has already started, and this phase has no workflow that would enforce the ceiling across discovery or persistence.
+`max_runtime_seconds` is that run's monotonic deadline. The composition root passes it into retry admission and retry waits. It is not the per-request timeout. `timeout_seconds` on a request, bounded by the 5-second connect and 20-second read ceilings, is what stops an in-flight call. The research workflow checks the remaining time before it starts a search, a page fetch, or a procurement call. The deadline does not cancel a provider call that has already started. Cancelling a running task is cooperative: it stops at the next await and does not refund an attempt that already started.
 
 ## 16. Logging
 
@@ -603,8 +613,15 @@ Phase 1 reads:
 | `BUYERSCOUT_LIVE_MODE` | `false` |
 | `BUYERSCOUT_DEMO_MODE` | `false` |
 | `BUYERSCOUT_WEB_ORIGIN` | `http://127.0.0.1:3000` |
+| `BUYERSCOUT_TAVILY_API_KEY` | unset |
+| `BUYERSCOUT_ANTHROPIC_API_KEY` | unset |
+| `BUYERSCOUT_ANTHROPIC_MODEL` | unset |
+| `BUYERSCOUT_FIRECRAWL_ENABLED` | `false` |
+| `BUYERSCOUT_FIRECRAWL_API_KEY` | unset |
+| `BUYERSCOUT_SAM_GOV_ENABLED` | `false` |
+| `BUYERSCOUT_SAM_GOV_API_KEY` | unset |
 
-Credential names for providers stay reserved in [SECURITY.md](SECURITY.md) until the phase that reads them. Live mode remains false unless the operator sets it.
+Live mode remains false unless the operator sets it. Required live credentials are the Tavily key, the Anthropic key, and a model id from the documented allowlist. Firecrawl and SAM.gov are read only when their enable flags are true. Dollar cost stays unknown. Token counts and reported credits are stored only when the provider returns them.
 
 ## 18. Testing strategy
 

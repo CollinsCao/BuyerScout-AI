@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from collections.abc import Callable, Hashable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
@@ -25,6 +26,7 @@ from app.domain.contracts import (
     IndustryPack,
     ProductInput,
     SearchPlan,
+    SearchQuery,
 )
 from app.domain.targeting import generate_targeting
 from app.persistence.records import (
@@ -42,16 +44,30 @@ from app.persistence.records import (
 )
 from app.persistence.store import ResearchStore
 from app.persistence.store import transaction as open_transaction
-from app.providers.contracts import SearchRequest, SearchResult
+from app.providers.contracts import (
+    ProcurementNotice,
+    ProcurementRequest,
+    SearchRequest,
+    SearchResult,
+)
 from app.providers.errors import ProviderError
 from app.providers.llm import LlmMessage, StructuredCompletion
 from app.providers.registry import ProviderRun
-from app.workflow.domains import company_key, host_of, registrable_domain
+from app.workflow.content import assess_content
+from app.workflow.domains import company_key, host_of, normalized_name, registrable_domain
 from app.workflow.extraction import (
     CandidateExtraction,
     CompanyExtraction,
+    Presence,
+    SignalFact,
     facts_are_supported,
     provider_urls,
+)
+from app.workflow.fetch_diagnostics import diagnose_fetch_failure
+from app.workflow.live_facts import (
+    apply_cross_page_conflicts,
+    supporting_text,
+    verify_live_extraction,
 )
 from app.workflow.scoring import (
     CompanyScore,
@@ -63,11 +79,29 @@ from app.workflow.scoring import (
     rank_companies,
     score_company,
 )
+from app.workflow.sources import (
+    accept_organization_names,
+    classify_source,
+    extract_leads,
+    name_normalization_notes,
+    normalize_query,
+)
 
 os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 
 _VERIFIED_SOURCES = frozenset({"page_extract", "procurement_notice"})
+_COMMERCIAL_INTENTS = (
+    "wholesale_catalog",
+    "distributor_listing",
+    "dealer_network",
+    "wholesale_account",
+    "supplier_partnership",
+    "private_label",
+    "distribution_operations",
+    "purchasing_organization",
+    "role_search",
+)
 
 
 class ResearchState(TypedDict, total=False):
@@ -110,6 +144,7 @@ class ResearchOutcome:
     errors: list[str]
     discarded: list[str]
     executed_queries: list[str]
+    iteration_feedback: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -120,7 +155,9 @@ class _Page:
     retrieved_at: datetime
     http_status: int
     provider: str
+    source_type: Literal["page_extract", "procurement_notice"] = "page_extract"
     evidence_id: UUID | None = None
+    content_quality: str = "unassessed"
 
 
 @dataclass
@@ -129,6 +166,18 @@ class _PendingClaim:
     value: str
     status: ClaimStatus
     page_index: int | None
+
+
+@dataclass
+class _FetchFailure:
+    url: str
+    error_category: str
+    http_status: int | None
+    robots_outcome: str
+    redirect_outcome: str
+    attempt_count: int
+    elapsed_ms: int
+    retryable: bool
 
 
 @dataclass
@@ -145,6 +194,13 @@ class _Company:
     company_id: UUID | None = None
     score: CompanyScore | None = None
     roles: list[str] = field(default_factory=list)
+    identity_status: Literal["provisional", "confirmed"] = "provisional"
+    fetch_failures: list[_FetchFailure] = field(default_factory=list)
+    attempted_urls: list[str] = field(default_factory=list)
+    deferred: bool = False
+    unprocessed_reason: str = ""
+    content_quality: str | None = None
+    extraction_outcome: str = ""
 
 
 @dataclass
@@ -155,8 +211,12 @@ class _Workflow:
     sessions: SessionOpener
     now: datetime
     run_id: UUID
-    queries: list[str] = field(default_factory=list)
+    queries: list[SearchQuery] = field(default_factory=list)
     cursor: int = 0
+    sequence: int = 0
+    source_classes: dict[str, str] = field(default_factory=dict)
+    discovery_count: int = 0
+    fetch_failure_count: int = 0
     iteration: int = 0
     new_domains: int = 0
     qualified_count: int = 0
@@ -172,6 +232,9 @@ class _Workflow:
     plan: SearchPlan | None = None
     batch: list[SearchResult] = field(default_factory=list)
     candidates: list[SearchResult] = field(default_factory=list)
+    batch_leads: list[str] = field(default_factory=list)
+    iteration_feedback: list[dict[str, str]] = field(default_factory=list)
+    fetch_blocked: bool = False
 
     async def interpret_product(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
@@ -179,11 +242,16 @@ class _Workflow:
         self._report("planning")
         try:
             timeout = _bounded_timeout(self.run, self.run.request_policy.llm_timeout_seconds)
+            source: Literal["fake_provider", "live_provider"] = (
+                "live_provider" if self.run.mode == "live" else "fake_provider"
+            )
             targeting = await generate_targeting(
                 self.product,
                 self.pack,
                 _BudgetedLlm(self.run, timeout),
                 timeout_seconds=timeout,
+                analysis_source=source,
+                model_name=self.run.model_name,
             )
         except ProviderError as exc:
             return self._fail(exc)
@@ -232,7 +300,8 @@ class _Workflow:
             return {}
         if self.plan is None:
             return self._stop("provider_failure")
-        self.queries = [query.text for query in self.plan.queries]
+        self.queries = list(self.plan.queries)
+        self._checkpoint("plan_queries")
         return {}
 
     async def search(self, state: ResearchState) -> ResearchState:
@@ -251,17 +320,21 @@ class _Workflow:
         self.batch = []
         try:
             timeout = _bounded_timeout(self.run, self.run.request_policy.read_timeout_seconds)
-            response = await self.run.search(_search_request(query, self.run, timeout))
+            response = await self.run.search(_search_request(query.text, self.run, timeout))
         except ProviderError as exc:
             return self._fail(exc)
-        self.executed_queries.append(query)
+        self.executed_queries.append(query.text)
         with self.sessions.transaction() as store:
             query_id = store.add_search_query(
                 run_id=self.run_id,
                 iteration=self.iteration,
-                query_text=query,
+                query_text=query.text,
+                intent=query.intent,
+                rationale=query.rationale,
             )
             for result in response.results:
+                source_class, reason = classify_source(result.title, result.snippet)
+                self.source_classes[result.url] = source_class
                 store.add_search_result(
                     query_id=query_id,
                     title=result.title,
@@ -270,8 +343,12 @@ class _Workflow:
                     rank=result.rank,
                     provider=result.provider,
                     retrieved_at=result.retrieved_at,
+                    source_class=source_class,
                 )
+                if source_class in {"discovery_source", "contextual_source", "irrelevant_source"}:
+                    self._record_discovery(store, result, source_class, reason)
         self.batch = list(response.results)
+        self._checkpoint("search")
         return {}
 
     async def extract_candidates(self, state: ResearchState) -> ResearchState:
@@ -290,7 +367,8 @@ class _Workflow:
             )
         except ProviderError as exc:
             return self._fail(exc)
-        proposed = CandidateExtraction.model_validate(completion.payload).urls
+        extraction = CandidateExtraction.model_validate(completion.payload)
+        proposed = extraction.urls
         for url in proposed:
             if url not in returned:
                 self._note(self.discarded, f"rejected url outside provider results: {url}")
@@ -302,6 +380,9 @@ class _Workflow:
                 self._note(self.discarded, f"rejected unsafe url: {url}")
                 continue
             self.candidates.append(by_url[url])
+        self._collect_leads(extraction.organization_names)
+        self._apply_search_feedback()
+        self._checkpoint("extract_candidates")
         return {}
 
     async def resolve_entities(self, state: ResearchState) -> ResearchState:
@@ -310,8 +391,12 @@ class _Workflow:
         known = {company.key: company for company in self.companies}
         limit = self.run.budget.limits.max_discovered_companies
         for result in self.candidates:
+            source_class = self.source_classes.get(result.url, "unknown_source")
+            if source_class in {"discovery_source", "contextual_source", "irrelevant_source"}:
+                self._note(self.discarded, f"publisher is not a buyer candidate: {result.url}")
+                continue
             domain = registrable_domain(host_of(result.url) or "")
-            key = company_key(domain, result.title if domain is None else "", result.url)
+            key = company_key(domain, "", result.url)
             company = known.get(key)
             if company is None:
                 if len(self.companies) >= limit:
@@ -320,7 +405,7 @@ class _Workflow:
                 company = _Company(
                     key=key,
                     domain=domain,
-                    name=result.title[:300],
+                    name=domain or "Unconfirmed organization",
                 )
                 self.companies.append(company)
                 known[key] = company
@@ -335,22 +420,84 @@ class _Workflow:
             return {}
         self._report("researching")
         page_limit = self.run.budget.limits.max_pages_per_company
-        for company in self.companies:
+        ordered = sorted(
+            self.companies,
+            key=lambda company: _fetch_priority(company, self.source_classes),
+            reverse=True,
+        )
+        for company in ordered:
+            if self.fetch_blocked:
+                break
             if company.score is not None:
                 continue
             fetched = {page.url for page in company.pages}
-            remaining = [url for url in company.urls if url not in fetched]
-            for url in remaining[:page_limit]:
+            attempted = set(company.attempted_urls)
+            remaining = [url for url in company.urls if url not in fetched and url not in attempted]
+            distinct_urls = len(attempted)
+            for url in remaining:
+                if distinct_urls >= page_limit:
+                    break
                 if self.run.remaining_seconds() <= 0:
-                    return self._stop("budget_exhausted")
+                    company.deferred = True
+                    company.unprocessed_reason = (
+                        "run deadline expired before this page was requested"
+                    )
+                    self.fetch_blocked = True
+                    break
+                high_priority = self.source_classes.get(url) == "potential_buyer_website"
+                remaining_fetches = _fetch_units_remaining(self.run)
+                attempt_limit = fetch_attempt_limit(
+                    high_priority=high_priority,
+                    remaining_fetches=remaining_fetches,
+                    another_iteration=self._another_iteration_possible(),
+                    policy_attempts=self.run.request_policy.max_attempts,
+                )
+                if attempt_limit <= 0:
+                    company.deferred = True
+                    if remaining_fetches <= 0:
+                        company.unprocessed_reason = (
+                            "fetch budget exhausted before this page was requested"
+                        )
+                        self.fetch_blocked = True
+                    else:
+                        company.unprocessed_reason = (
+                            "fetch unit reserved for a later search iteration"
+                        )
+                    break
+                company.deferred = False
+                company.attempted_urls.append(url)
+                distinct_urls += 1
+                before = self.run.budget.attempted["fetch"]
+                started = time.perf_counter()
                 try:
-                    response = await self.run.fetch(url)
+                    response = await self.run.fetch(url, attempt_limit=attempt_limit)
                 except ProviderError as exc:
+                    consumed = self.run.budget.attempted["fetch"] - before
+                    if exc.code == "budget_exhausted" and consumed == 0:
+                        company.attempted_urls.pop()
+                        company.deferred = True
+                        company.unprocessed_reason = (
+                            "fetch budget exhausted before this page was requested"
+                        )
+                        self.fetch_blocked = True
+                        self._note(self.errors, exc.code)
+                        break
                     if exc.code == "budget_exhausted":
-                        return self._fail(exc)
+                        self.fetch_blocked = True
+                    self._record_fetch_failure(
+                        company,
+                        url,
+                        exc,
+                        attempt_count=max(1, consumed),
+                        elapsed_ms=int((time.perf_counter() - started) * 1000),
+                    )
                     self._note(self.errors, f"{exc.code}: {url}")
+                    if self.fetch_blocked:
+                        break
                     continue
                 content = response.content
+                quality = assess_content(content)
+                company.content_quality = quality
                 company.page_texts.append(content)
                 company.pages.append(
                     _Page(
@@ -360,6 +507,7 @@ class _Workflow:
                         retrieved_at=response.retrieved_at,
                         http_status=response.http_status,
                         provider=response.provider,
+                        content_quality=quality,
                     )
                 )
         return {}
@@ -370,8 +518,15 @@ class _Workflow:
         for company in self.companies:
             if company.facts is not None or not company.pages:
                 continue
+            if all(page.content_quality != "substantive" for page in company.pages):
+                company.facts = CompanyExtraction()
+                company.extraction_outcome = "skipped_unusable"
+                company.page_texts.clear()
+                continue
             merged = CompanyExtraction()
-            for page_text in company.page_texts:
+            company.extraction_outcome = "not_reached"
+            live_pages: list[tuple[datetime, str]] = []
+            for index, page_text in enumerate(company.page_texts):
                 try:
                     timeout = _bounded_timeout(
                         self.run,
@@ -390,15 +545,29 @@ class _Workflow:
                     )
                 except ProviderError as exc:
                     return self._fail(exc)
-                parsed = facts_are_supported(
-                    CompanyExtraction.model_validate(completion.payload),
-                    page_text,
-                )
+                raw = CompanyExtraction.model_validate(completion.payload)
+                if self.run.mode == "live":
+                    parsed = verify_live_extraction(raw, page_text)
+                    if index < len(company.pages):
+                        live_pages.append((company.pages[index].retrieved_at, page_text))
+                    support = supporting_text(parsed)
+                    if support and index < len(company.pages):
+                        company.pages[index].excerpt = support[:1000]
+                else:
+                    parsed = facts_are_supported(raw, page_text)
                 merged = _merge_facts(merged, parsed)
+            if self.run.mode == "live":
+                merged = apply_cross_page_conflicts(
+                    merged,
+                    live_pages,
+                    merged.canonical_name or company.name,
+                )
             company.facts = merged
+            company.extraction_outcome = "validated"
             company.page_texts.clear()
             if merged.canonical_name:
                 company.name = merged.canonical_name
+                company.identity_status = "confirmed"
         return {}
 
     async def verify_evidence(self, state: ResearchState) -> ResearchState:
@@ -455,7 +624,34 @@ class _Workflow:
         return {}
 
     async def extract_signals(self, state: ResearchState) -> ResearchState:
-        """Signals were extracted with the page. This node keeps the labeled ones."""
+        """Keep page signals. Live SAM.gov notices attach only when identity matches."""
+        if state.get("stop_reason") or not self.run.procurement_enabled:
+            return {}
+        if self.executed_queries:
+            query = self.executed_queries[0]
+        else:
+            query = self.product.product_description
+        try:
+            timeout = _bounded_timeout(self.run, self.run.request_policy.read_timeout_seconds)
+            response = await self.run.search_opportunities(
+                ProcurementRequest(
+                    query=query[:300],
+                    limit=min(5, self.run.budget.limits.max_results_per_query),
+                    timeout_seconds=timeout,
+                    run_id=self.run.run_id,
+                )
+            )
+        except ProviderError as exc:
+            if exc.code == "budget_exhausted":
+                return self._fail(exc)
+            self._note(self.errors, f"{exc.code}: procurement")
+            return {}
+        for notice in response.notices:
+            company = _matching_company(self.companies, notice)
+            if company is None:
+                self._note(self.discarded, f"unmatched procurement notice {notice.notice_id}")
+                continue
+            _attach_notice(company, notice)
         return {}
 
     async def score_companies(self, state: ResearchState) -> ResearchState:
@@ -466,17 +662,22 @@ class _Workflow:
         for company in self.companies:
             if company.score is not None:
                 continue
+            if company.deferred and not company.pages and not company.attempted_urls:
+                continue
             facts = company.facts or CompanyExtraction()
             scored = score_company(_score_input(company, facts, self, roles), self.pack)
             company.score = scored
             self._persist_company(company, facts, roles)
             if scored.qualification == "qualified":
                 self.qualified_count += 1
+        self._apply_evidence_feedback()
         return {}
 
     async def decide_iteration(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
             return {}
+        if self.fetch_blocked:
+            return self._stop("budget_exhausted")
         if self.qualified_count >= self.run.budget.limits.target_qualified:
             return self._stop("target_met")
         if self.run.remaining_seconds() <= 0:
@@ -490,6 +691,7 @@ class _Workflow:
     async def persist_results(self, state: ResearchState) -> ResearchState:
         reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
         self.stop_reason = reason
+        self._persist_unprocessed()
         status = _status(reason, _persisted_count(self.companies), len(self.errors))
         self._report("persisting")
         with self.sessions.transaction() as store:
@@ -501,6 +703,7 @@ class _Workflow:
                 usage=self._usage_snapshot(),
             )
         self.status = stored.status
+        self._checkpoint("persist_results")
         return {"stop_reason": stored.stop_reason or reason}
 
     def _persist_company(
@@ -537,10 +740,16 @@ class _Workflow:
             snippet_evidence = None
             if company.snippets:
                 snippet_evidence = store.add_evidence(
-                    _snippet_evidence(company, self.run_id, self.now, self.pack.freshness_policy.id)
+                    _snippet_evidence(
+                        company,
+                        self.run_id,
+                        self.now,
+                        self.pack.freshness_policy.id,
+                        "tavily" if self.run.mode == "live" else "fake_search",
+                    )
                 )
             page_ids = [page.evidence_id for page in company.pages if page.evidence_id]
-            provenance = _provenance()
+            provenance = _claim_provenance(self.run.mode, self.run.model_name)
             for claim in company.claims:
                 evidence_ids: list[UUID] = []
                 if claim.page_index is not None and claim.status == "verified":
@@ -610,8 +819,76 @@ class _Workflow:
                     product_relevance_summary=(
                         f"product_relevance={company.score.components['product_relevance']}"
                     ),
+                    identity_status=company.identity_status,
+                    processing_status="scored",
+                    content_quality=company.content_quality,
+                    extraction_outcome=company.extraction_outcome or "not_reached",
                 )
             )
+            for failure in company.fetch_failures:
+                store.add_fetch_attempt(
+                    run_id=self.run_id,
+                    company_id=company.company_id,
+                    url=failure.url,
+                    error_category=failure.error_category,
+                    http_status=failure.http_status,
+                    robots_outcome=failure.robots_outcome,
+                    redirect_outcome=failure.redirect_outcome,
+                    attempt_count=failure.attempt_count,
+                    elapsed_ms=failure.elapsed_ms,
+                    retryable=failure.retryable,
+                )
+
+    def _persist_unprocessed(self) -> None:
+        """Store discovered candidates that never received a score.
+
+        The row keeps the provider URL and any page that was actually fetched.
+        It does not invent a score, a claim, or a qualification.
+        """
+        for company in self.companies:
+            if company.company_id is not None or company.score is not None:
+                continue
+            if not company.urls and not company.domain:
+                continue
+            reason = (
+                company.unprocessed_reason
+                or "Discovered from a provider URL and not scored before the run stopped."
+            )
+            with self.sessions.transaction() as store:
+                created = store.create_company(
+                    NewCompany(
+                        canonical_name=company.name or company.domain or "Unconfirmed organization",
+                        canonical_domain=company.domain,
+                        website_url=company.urls[0] if company.urls else None,
+                    )
+                )
+                company.company_id = created.id
+                for page in company.pages:
+                    evidence = store.add_evidence(
+                        _page_evidence(company, page, self.run_id, self.pack.freshness_policy.id)
+                    )
+                    page.evidence_id = evidence.id
+                store.save_run_company(
+                    NewRunCompany(
+                        run_id=self.run_id,
+                        company_id=created.id,
+                        qualification="unprocessed",
+                        score_earned=None,
+                        score_applicable=None,
+                        component_scores={},
+                        explanation=reason[:4000],
+                        product_relevance_summary="",
+                        identity_status="provisional",
+                        processing_status="unprocessed",
+                        content_quality=company.content_quality,
+                        extraction_outcome=company.extraction_outcome or "not_reached",
+                    )
+                )
+
+    def _another_iteration_possible(self) -> bool:
+        if self.iteration >= self.run.budget.limits.max_iterations:
+            return False
+        return self.cursor < len(self.queries)
 
     def _fail(self, exc: ProviderError) -> ResearchState:
         self._note(self.errors, exc.code)
@@ -630,9 +907,297 @@ class _Workflow:
         usage = {key: int(value) for key, value in self.run.budget.attempted.items()}
         usage["queries_executed"] = len(self.executed_queries)
         usage["companies_discovered"] = len(self.companies)
-        usage["companies_researched"] = _persisted_count(self.companies)
+        usage["companies_researched"] = sum(
+            1 for company in self.companies if company.score is not None
+        )
+        usage["unprocessed_companies"] = sum(
+            1
+            for company in self.companies
+            if company.score is None and company.company_id is not None
+        )
         usage["qualified_companies"] = self.qualified_count
+        for operation, count in self.run.budget.failed.items():
+            if count:
+                usage[f"{operation}_failed"] = count
+        if self.run.tokens_known:
+            usage["llm_input_tokens"] = self.run.input_tokens
+            usage["llm_output_tokens"] = self.run.output_tokens
+        if "search" in self.run.reported_units:
+            usage["search_reported_credits"] = self.run.reported_units["search"]
+        if "fetch" in self.run.reported_units:
+            usage["fetch_reported_credits"] = self.run.reported_units["fetch"]
+        usage["discovery_records"] = self.discovery_count
+        usage["fetch_failures"] = self.fetch_failure_count
+        usage["provisional_companies"] = sum(
+            1 for company in self.companies if company.identity_status == "provisional"
+        )
         return usage
+
+    def _record_discovery(
+        self,
+        store: ResearchStore,
+        result: SearchResult,
+        source_class: str,
+        reason: str,
+    ) -> None:
+        leads = extract_leads(result.title, result.snippet)
+        domain = registrable_domain(host_of(result.url) or "") or ""
+        note = reason if not leads else f"{reason}; lead: {leads[0]}"
+        store.add_discovery_record(
+            run_id=self.run_id,
+            source_url=result.url,
+            publisher_domain=domain or "unknown",
+            source_class=source_class,
+            title=result.title,
+            lead_name=leads[0] if leads else None,
+            outcome="unresolved" if leads else "rejected",
+            note=note,
+        )
+        self.discovery_count += 1
+
+    def _collect_leads(self, proposed: list[str]) -> None:
+        """Keep organization names the source text supports. Drop invented names."""
+        leads: list[str] = []
+        for result in self.batch:
+            local = extract_leads(result.title, result.snippet)
+            chosen = accept_organization_names(proposed, f"{result.title}\n{result.snippet}")
+            names = chosen or local
+            for name in names:
+                if name not in leads:
+                    leads.append(name)
+            with self.sessions.transaction() as store:
+                if result.url in self.source_classes and self.source_classes[result.url] in {
+                    "discovery_source",
+                    "contextual_source",
+                    "irrelevant_source",
+                }:
+                    store.set_discovery_lead(
+                        run_id=self.run_id,
+                        source_url=result.url,
+                        lead_name=names[0] if names else None,
+                        outcome="unresolved" if names else "rejected",
+                        note=_lead_note(
+                            names,
+                            name_normalization_notes(result.title, result.snippet),
+                        ),
+                    )
+        for name in proposed:
+            if not accept_organization_names([name], _batch_text(self.batch)):
+                self._note(self.discarded, f"rejected unsupported organization: {name[:80]}")
+        self.batch_leads = leads
+
+    def _apply_search_feedback(self) -> None:
+        """Choose the next query from this batch. This does not call the model again."""
+        classes = [self.source_classes.get(item.url, "unknown_source") for item in self.batch]
+        buyer_found = any(item in {"potential_buyer_website", "unknown_source"} for item in classes)
+        if self.batch_leads and not buyer_found:
+            lead = self.batch_leads[0]
+            self._insert_lead(lead)
+            reason = (
+                f"Named organization {lead} is supported by the discovery text "
+                "and has no resolved website."
+            )
+            self._remember_feedback("named_lead", reason)
+            return
+        if classes and all(item == "contextual_source" for item in classes):
+            reason = (
+                "First results were contextual market reports without a supported "
+                "organization, so the next query uses another commercial intent."
+            )
+            self._promote(
+                ("dealer_network", "wholesale_catalog", "private_label", "supplier_partnership"),
+                reason,
+            )
+            self._remember_feedback("contextual_only", reason)
+            return
+        if classes and all(item == "discovery_source" for item in classes):
+            reason = (
+                "First results were discovery directories without a supported "
+                "organization, so the next query seeks a commercial page."
+            )
+            self._promote(_COMMERCIAL_INTENTS, reason)
+            self._remember_feedback("discovery_directories", reason)
+            return
+        self._skip_executed()
+        self._remember_feedback(
+            "candidates_or_mixed",
+            "The next planned commercial query remains because the batch included "
+            "a possible organization website.",
+        )
+
+    def _apply_evidence_feedback(self) -> None:
+        """Adjust the following query after fetch and scoring, still without a model call."""
+        next_query = self.queries[self.cursor] if self.cursor < len(self.queries) else None
+        if next_query is not None and next_query.intent == "lead_resolution":
+            return
+        if (
+            self.companies
+            and all(not company.pages for company in self.companies)
+            and any(company.fetch_failures for company in self.companies)
+        ):
+            reason = (
+                "Discovered candidate pages were not retrieved, so the next query "
+                "changes commercial intent instead of repeating the failed page."
+            )
+            self._promote(
+                ("supplier_partnership", "dealer_network", "wholesale_catalog"),
+                reason,
+            )
+            self._remember_feedback("fetches_failed", reason)
+            return
+        weak = [
+            company
+            for company in self.companies
+            if company.pages and company.score and company.score.qualification != "qualified"
+        ]
+        if not weak:
+            return
+        gates = [gate for company in weak if company.score for gate in company.score.failed_gates]
+        intents: tuple[str, ...]
+        if any("buyer role" in gate for gate in gates):
+            observation = "insufficient_buyer_role"
+            reason = (
+                "Qualification evidence lacks a verified buyer role, so the next "
+                "query uses a commercial role intent."
+            )
+            intents = ("dealer_network", "role_search", "wholesale_catalog")
+        elif any("U.S. market presence" in gate for gate in gates):
+            observation = "insufficient_us_presence"
+            reason = (
+                "Qualification evidence lacks verified U.S. commercial presence, "
+                "so the next query keeps a United States commercial intent."
+            )
+            intents = ("purchasing_organization", "dealer_network", "wholesale_catalog")
+        elif any("product relevance" in gate for gate in gates):
+            observation = "insufficient_product_relevance"
+            reason = (
+                "Qualification evidence lacks verified product relevance, so the "
+                "next query seeks a commercial catalog."
+            )
+            intents = ("wholesale_catalog", "private_label", "official_company")
+        else:
+            observation = "insufficient_qualification"
+            reason = (
+                "Qualification evidence is below the threshold, so the next query "
+                "uses a different commercial intent."
+            )
+            intents = _COMMERCIAL_INTENTS
+        self._promote(intents, reason)
+        self._remember_feedback(observation, reason)
+
+    def _insert_lead(self, lead: str) -> None:
+        text = f"{lead} official website"[:300]
+        folded = normalize_query(text)
+        executed = {normalize_query(item) for item in self.executed_queries}
+        if folded in executed or any(normalize_query(item.text) == folded for item in self.queries):
+            return
+        remaining = self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"]
+        if remaining <= 0 or self.cursor >= self.run.budget.limits.max_iterations:
+            return
+        self.queries.insert(
+            self.cursor,
+            SearchQuery(
+                text=text,
+                purpose="buyer_discovery",
+                intent="lead_resolution",
+                rationale=f"Named in a discovery source: {lead}"[:300],
+            ),
+        )
+
+    def _promote(self, intents: tuple[str, ...], reason: str) -> None:
+        """Move one not-yet-run commercial query to the cursor and record why."""
+        self._skip_executed()
+        last = self.queries[self.cursor - 1].intent if 0 < self.cursor <= len(self.queries) else ""
+        wanted = tuple(item for item in intents if item != last) or intents
+        executed = {normalize_query(item) for item in self.executed_queries}
+        for intent in wanted:
+            for index in range(self.cursor, len(self.queries)):
+                query = self.queries[index]
+                if query.intent != intent or normalize_query(query.text) in executed:
+                    continue
+                chosen = self.queries.pop(index).model_copy(update={"rationale": reason[:300]})
+                self.queries.insert(self.cursor, chosen)
+                return
+        if self.cursor < len(self.queries):
+            current = self.queries[self.cursor]
+            self.queries[self.cursor] = current.model_copy(update={"rationale": reason[:300]})
+
+    def _remember_feedback(self, observation: str, reason: str) -> None:
+        self._skip_executed()
+        nxt = self.queries[self.cursor] if self.cursor < len(self.queries) else None
+        search_limit = self.run.budget.limits.max_search_queries
+        llm_limit = self.run.budget.limits.max_llm_calls
+        self.iteration_feedback.append(
+            {
+                "observation": observation,
+                "next_intent": nxt.intent if nxt else "",
+                "reason": (nxt.rationale if nxt else reason)[:300],
+                "search_remaining": str(max(0, search_limit - self.run.budget.attempted["search"])),
+                "fetch_remaining": str(_fetch_units_remaining(self.run)),
+                "llm_remaining": str(max(0, llm_limit - self.run.budget.attempted["llm"])),
+            }
+        )
+
+    def _skip_executed(self) -> None:
+        executed = {normalize_query(text) for text in self.executed_queries}
+        while self.cursor < len(self.queries):
+            if normalize_query(self.queries[self.cursor].text) not in executed:
+                break
+            self.cursor += 1
+
+    def _record_fetch_failure(
+        self,
+        company: _Company,
+        url: str,
+        exc: ProviderError,
+        *,
+        attempt_count: int,
+        elapsed_ms: int,
+    ) -> None:
+        diagnostic = diagnose_fetch_failure(exc)
+        self.fetch_failure_count += 1
+        company.fetch_failures.append(
+            _FetchFailure(
+                url=url,
+                error_category=diagnostic.error_category,
+                http_status=diagnostic.http_status,
+                robots_outcome=diagnostic.robots_outcome,
+                redirect_outcome=diagnostic.redirect_outcome,
+                attempt_count=attempt_count,
+                elapsed_ms=max(0, elapsed_ms),
+                retryable=diagnostic.retryable,
+            )
+        )
+
+    def _checkpoint(self, node_name: str) -> None:
+        self.sequence += 1
+        latest = self.iteration_feedback[-1] if self.iteration_feedback else {}
+        state = {
+            "iteration": str(self.iteration),
+            "queries": str(len(self.executed_queries)),
+            "companies": str(len(self.companies)),
+            "discoveries": str(self.discovery_count),
+            "search_remaining": str(
+                max(
+                    0,
+                    self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"],
+                )
+            ),
+            "fetch_remaining": str(_fetch_units_remaining(self.run)),
+            "llm_remaining": str(
+                max(0, self.run.budget.limits.max_llm_calls - self.run.budget.attempted["llm"])
+            ),
+            "feedback": latest.get("next_intent", ""),
+            "feedback_observation": latest.get("observation", ""),
+            "unprocessed": str(sum(1 for company in self.companies if company.score is None)),
+        }
+        with self.sessions.transaction() as store:
+            store.add_checkpoint(
+                run_id=self.run_id,
+                node_name=node_name,
+                sequence=self.sequence,
+                state=state,
+            )
 
     def _report(self, stage: str) -> None:
         if self.on_progress is None:
@@ -693,6 +1258,7 @@ async def run_research(
                     industry_pack_version=pack.version,
                     industry_pack_hash=pack.content_hash,
                     status="running",
+                    provider_mode=_stored_mode(run.mode),
                     input_payload={
                         "industry_id": product.industry_id,
                         "product_description": product.product_description[:500],
@@ -823,7 +1389,24 @@ def _outcome(workflow: _Workflow) -> ResearchOutcome:
         errors=list(workflow.errors),
         discarded=list(workflow.discarded),
         executed_queries=list(workflow.executed_queries),
+        iteration_feedback=list(workflow.iteration_feedback),
     )
+
+
+def _lead_note(names: list[str], notes: list[str] | None = None) -> str:
+    if not names:
+        return "No supported organization name."
+    extra = ""
+    if len(names) > 1:
+        extra = "; also named: " + ", ".join(names[1:3])
+    text = f"Supported organization: {names[0]}{extra}"
+    if notes:
+        text = f"{text}. {notes[0]}"
+    return text[:300]
+
+
+def _batch_text(results: list[SearchResult]) -> str:
+    return "\n".join(f"{item.title}\n{item.snippet}" for item in results)
 
 
 def _bounded_timeout(run: ProviderRun, ceiling: float) -> float:
@@ -844,13 +1427,14 @@ def _search_request(query: str, run: ProviderRun, timeout: float) -> SearchReque
 
 
 def _merge_facts(left: CompanyExtraction, right: CompanyExtraction) -> CompanyExtraction:
-    presence = left.us_presence
-    if right.us_presence == "contradicted" or (
-        presence == "verified" and right.us_presence == "not_found"
-    ):
+    pair = {left.us_presence, right.us_presence}
+    presence: Presence
+    if "contradicted" in pair or pair == {"verified", "not_found"}:
         presence = "contradicted"
-    elif presence == "missing":
+    elif left.us_presence == "missing":
         presence = right.us_presence
+    else:
+        presence = left.us_presence
     return CompanyExtraction(
         canonical_name=right.canonical_name or left.canonical_name,
         roles=_unique(left.roles + right.roles),
@@ -882,10 +1466,11 @@ def _score_input(
 ) -> CompanyScoreInput:
     evidence = [
         ScoreEvidence(
-            source_type="page_extract",
+            source_type=page.source_type,
             registrable_domain=company.domain or "",
             content_hash=page.content_hash,
             retrieved_at_present=True,
+            content_quality=page.content_quality,
         )
         for page in company.pages
     ]
@@ -940,7 +1525,7 @@ def _page_evidence(company: _Company, page: _Page, run_id: UUID, freshness: str)
         run_id=run_id,
         url=page.url,
         registrable_domain=domain,
-        source_type="page_extract",
+        source_type=page.source_type,
         retrieved_at=page.retrieved_at,
         expires_at=None,
         freshness_policy=freshness,
@@ -949,6 +1534,7 @@ def _page_evidence(company: _Company, page: _Page, run_id: UUID, freshness: str)
         http_status=page.http_status,
         provider=page.provider,
         byte_length=len(page.excerpt.encode()),
+        content_quality=_stored_content_quality(page.content_quality),
     )
 
 
@@ -957,6 +1543,7 @@ def _snippet_evidence(
     run_id: UUID,
     now: datetime,
     freshness: str,
+    provider: str,
 ) -> NewEvidence:
     url = company.urls[0]
     host = host_of(url) or ""
@@ -971,7 +1558,7 @@ def _snippet_evidence(
         expires_at=None,
         freshness_policy=freshness,
         excerpt=company.snippets[0][:1000],
-        provider="fake_search",
+        provider=provider,
     )
 
 
@@ -984,12 +1571,69 @@ def _alternative_domains(company: _Company) -> list[str]:
     return hosts
 
 
-def _provenance() -> ProvenanceRecord:
+def _claim_provenance(mode: str, model_name: str | None) -> ProvenanceRecord:
+    if mode == "live":
+        return ProvenanceRecord(
+            extractor_kind="llm",
+            name="anthropic",
+            version="1",
+            model=model_name,
+            prompt_version="phase8-v1",
+            schema_version="1",
+        )
     return ProvenanceRecord(
         extractor_kind="llm",
         name="fake_llm",
         version="1",
         schema_version="1",
+    )
+
+
+def _stored_mode(mode: str) -> Literal["fake", "demo", "live"]:
+    if mode == "demo":
+        return "demo"
+    if mode == "live":
+        return "live"
+    return "fake"
+
+
+def _matching_company(companies: list[_Company], notice: ProcurementNotice) -> _Company | None:
+    awardee = notice.source_metadata.get("awardee", "")
+    haystack = f"{notice.title}\n{notice.excerpt}\n{notice.url}\n{awardee}".casefold()
+    for company in companies:
+        if company.domain and company.domain.casefold() in haystack:
+            return company
+        folded = normalized_name(company.name)
+        if len(folded) >= 8 and folded in haystack:
+            return company
+    return None
+
+
+def _attach_notice(company: _Company, notice: ProcurementNotice) -> None:
+    company.pages.append(
+        _Page(
+            url=notice.url,
+            excerpt=notice.excerpt[:1000],
+            content_hash=hashlib.sha256(notice.excerpt.encode()).hexdigest(),
+            retrieved_at=notice.retrieved_at,
+            http_status=200,
+            provider=notice.provider,
+            source_type="procurement_notice",
+        )
+    )
+    if notice.posted_at is None:
+        return
+    if company.facts is None:
+        company.facts = CompanyExtraction()
+    open_now = notice.source_metadata.get("currently_open") == "true"
+    summary = notice.excerpt if open_now else f"Not currently open. {notice.excerpt}"
+    company.facts.signals.append(
+        SignalFact(
+            directness="direct" if open_now else "indirect",
+            signal_type="procurement_opportunity",
+            source_date=notice.posted_at.isoformat(),
+            summary=summary[:1000],
+        )
     )
 
 
@@ -1005,7 +1649,54 @@ def _persisted_count(companies: list[_Company]) -> int:
     return sum(1 for company in companies if company.company_id is not None)
 
 
-def _status(reason: str, persisted: int, errors: int = 0) -> Literal[
+def fetch_attempt_limit(
+    *,
+    high_priority: bool,
+    remaining_fetches: int,
+    another_iteration: bool,
+    policy_attempts: int,
+) -> int:
+    """Return how many attempts this page may start, or zero to defer it.
+
+    When another useful search iteration remains and more than one fetch unit
+    is left, one unit stays reserved. A lower-priority page does not start a
+    retry in that case. The count never exceeds the units this page can spend.
+    A started attempt is not refunded by this function.
+    """
+    if remaining_fetches <= 0 or policy_attempts <= 0:
+        return 0
+    reserve = 1 if another_iteration and remaining_fetches > 1 else 0
+    spendable = remaining_fetches - reserve
+    if spendable <= 0:
+        return 0
+    if not high_priority and another_iteration:
+        return 1
+    return min(policy_attempts, spendable)
+
+
+def _fetch_units_remaining(run: ProviderRun) -> int:
+    limit = run.budget.limits.operation_limit("fetch")
+    used = run.budget.attempted["fetch"] + run.budget.reserved["fetch"]
+    return max(0, limit - used)
+
+
+def _fetch_priority(company: _Company, classes: dict[str, str]) -> int:
+    if any(classes.get(url) == "potential_buyer_website" for url in company.urls):
+        return 2
+    return 1
+
+
+def _stored_content_quality(
+    value: str,
+) -> Literal["substantive", "boilerplate", "insufficient", "unassessed"]:
+    if value in {"substantive", "boilerplate", "insufficient", "unassessed"}:
+        return value  # type: ignore[return-value]
+    return "unassessed"
+
+
+def _status(
+    reason: str, persisted: int, errors: int = 0
+) -> Literal[
     "completed",
     "completed_partial",
     "failed",
@@ -1067,6 +1758,7 @@ def _finish_interrupted(
     cancelled: bool,
 ) -> None:
     """Settle a run that is still nonterminal in the database."""
+    runnable = False
     with sessions.transaction() as store:
         current = store.get_run(workflow.run_id)
         if current is None or current.status in {
@@ -1079,16 +1771,22 @@ def _finish_interrupted(
                 workflow.status = current.status
                 workflow.stop_reason = current.stop_reason or workflow.stop_reason
             return
-        workflow.stop_reason = (
-            "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
-        )
-        workflow.status = "cancelled" if cancelled else "failed"
+        runnable = True
+    if not runnable:
+        return
+    workflow.stop_reason = "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
+    workflow.status = "cancelled" if cancelled else "failed"
+    usage = dict(run.budget.attempted)
+    if cancelled:
+        workflow._persist_unprocessed()
+        usage = workflow._usage_snapshot()
+    with sessions.transaction() as store:
         store.finish_run(
             workflow.run_id,
             status="cancelled" if cancelled else "failed",
             stop_reason=workflow.stop_reason,
             error_code="cancelled" if cancelled else "workflow_error",
-            usage=dict(run.budget.attempted),
+            usage=usage,
         )
 
 

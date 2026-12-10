@@ -1,8 +1,12 @@
-import { expect, test, type Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 const screenshots = path.join(__dirname, "../../docs/images/phase-07");
+
+async function expectRunSettled(page: Page): Promise<void> {
+  await expect(page.getByRole("link", { name: "Export CSV" })).toBeVisible();
+}
 
 test.beforeAll(async () => {
   await mkdir(screenshots, { recursive: true });
@@ -13,7 +17,7 @@ test("reviews a fixture run and downloads the CSV", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Research a U.S. buyer shortlist" })).toBeVisible();
   await expect(page.getByText("Offline demonstration.")).toBeVisible();
-  await expect(page.getByText("Offline demo", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("Offline demo", { exact: true })).toBeVisible();
   await expect(page.getByText("not real buyers")).toBeVisible();
   await expect(page.getByRole("heading", { name: /chat/i })).toHaveCount(0);
   await expect(page.getByPlaceholder(/ask|chat|message the agent/i)).toHaveCount(0);
@@ -80,10 +84,12 @@ test("completes two consecutive offline demonstration runs", async ({ page }) =>
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("link", { name: "Harbor Appliance Imports" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Overseas Appliance Trading" })).toBeVisible();
+  await expectRunSettled(page);
   const first = page.url();
   await page.goto("/");
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("link", { name: "Harbor Appliance Imports" })).toBeVisible();
+  await expectRunSettled(page);
   await expect(page.getByText("This shortlist is the offline demonstration catalog")).toBeVisible();
   const second = page.url();
   expect(second).not.toBe(first);
@@ -117,11 +123,13 @@ test("reuses one idempotency key until the research request changes", async ({ p
   await expect(page.getByText("temporary failure")).toBeVisible();
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   const firstUrl = page.url();
 
   await page.goto("/");
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   expect(page.url()).not.toBe(firstUrl);
   expect(keys[0]).toMatch(/\S/);
   expect(keys[1]).toBe(keys[0]);
@@ -155,6 +163,7 @@ test("a changed brief receives a new idempotency key", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Start research" }).click();
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
   expect(keys[0]).not.toBe(keys[1]);
 });
 
@@ -184,7 +193,42 @@ test("a double-click submits one research request", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(posts).toBe(1);
   release();
+  await expect(page).toHaveURL(/\/runs\//, { timeout: 45_000 });
   await expect(page.getByRole("heading", { name: "Qualified shortlist" })).toBeVisible();
+  await expectRunSettled(page);
+});
+
+test("shows a historical identity that a retrieved page does not support", async ({ page }) => {
+  const company = {
+    ...companyRecord(1, "unqualified"),
+    canonical_name: "Trade Data Title",
+    identity_status: "legacy_unknown",
+  };
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}`,
+    async (route) => {
+      await fulfillJson(route, 200, researchRun(RUN_A, "completed_partial", 1, 0));
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies`,
+    async (route) => {
+      await fulfillJson(route, 200, { companies: [company], limit: 50, offset: 0 });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies/${company.company_id}`,
+    async (route) => {
+      await fulfillJson(route, 200, company);
+    },
+  );
+
+  await page.goto(`/runs/${RUN_A}`);
+  await expect(page.getByText("Historical identity not confirmed")).toBeVisible();
+  await page.getByRole("link", { name: "Trade Data Title" }).click();
+  await expect(
+    page.getByText("Historical identity. The stored name is not supported by a retrieved page."),
+  ).toBeVisible();
 });
 
 test("shows an empty result instead of a live shortlist", async ({ page }) => {
@@ -448,3 +492,44 @@ function companyRecord(index: number, qualification: "qualified" | "unqualified"
     fixture_notice: "provider_mode is fake. Companies in this response are not real buyers.",
   };
 }
+
+test("a loading live run does not show the offline fixture notice", async ({ page }) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const live = {
+    ...researchRun(RUN_A, "completed_partial", 0, 0),
+    provider_mode: "live" as const,
+    fixture_notice:
+      "provider_mode is live. Companies and evidence in this run came from provider results. An empty qualified shortlist is a valid result.",
+  };
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}`,
+    async (route) => {
+      await gate;
+      await fulfillJson(route, 200, live);
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies`,
+    async (route) => {
+      await fulfillJson(route, 200, { companies: [], limit: 50, offset: 0 });
+    },
+  );
+
+  await page.goto(`/runs/${RUN_A}`);
+  await expect(page.getByText("Loading the research run.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Offline demonstration. Companies on this screen come from checked-in fixtures and are not real buyers.",
+    ),
+  ).toHaveCount(0);
+  release();
+  await expect(page.getByText("provider_mode is live.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Offline demonstration. Companies on this screen come from checked-in fixtures and are not real buyers.",
+    ),
+  ).toHaveCount(0);
+});

@@ -19,7 +19,7 @@ _BODY = re.compile(r"(?i)\bbody=[^\s]+")
 _ASSIGNMENT = re.compile(
     r"(?i)\b((?:api[_-]?key|apikey|access_token|token|secret|password)\s*=\s*)(\S+)"
 )
-_SECRET_KEY = re.compile(r"\bsk-[A-Za-z0-9_-]+")
+_SECRET_KEY = re.compile(r"\b(?:sk-|tvly-|fc-)[A-Za-z0-9_-]+")
 _OPTIONAL_STRINGS = (
     "run_id",
     "provider",

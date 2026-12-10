@@ -34,6 +34,13 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     industry_pack_dir: str | None = None
     max_concurrent_runs: int = Field(default=2, ge=1, le=4)
+    tavily_api_key: SecretStr | None = None
+    firecrawl_api_key: SecretStr | None = None
+    sam_gov_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+    anthropic_model: str = ""
+    firecrawl_enabled: bool = False
+    sam_gov_enabled: bool = False
 
     @property
     def service_name(self) -> str:
@@ -64,11 +71,25 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("database_url", mode="before")
+    @field_validator(
+        "database_url",
+        "tavily_api_key",
+        "firecrawl_api_key",
+        "sam_gov_api_key",
+        "anthropic_api_key",
+        mode="before",
+    )
     @classmethod
-    def blank_database_url_is_unset(cls, value: object) -> object:
+    def blank_secret_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and value.strip() == "":
             return None
+        return value
+
+    @field_validator("anthropic_model", mode="before")
+    @classmethod
+    def strip_model_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
         return value
 
     @field_validator("database_url")
@@ -82,21 +103,36 @@ class Settings(BaseSettings):
         message = "BUYERSCOUT_DATABASE_URL must start with postgresql:// or postgresql+psycopg://"
         raise ValueError(message)
 
-    @field_serializer("database_url", when_used="always")
-    def hide_database_url(self, value: SecretStr | None) -> str | None:
+    @field_serializer(
+        "database_url",
+        "tavily_api_key",
+        "firecrawl_api_key",
+        "sam_gov_api_key",
+        "anthropic_api_key",
+        when_used="always",
+    )
+    def hide_secret(self, value: SecretStr | None) -> str | None:
         if value is None:
             return None
         return "**********"
 
     def secret_values(self) -> list[str]:
         """Return secret strings that logs must redact."""
-        if self.database_url is None:
-            return []
-        raw_url = self.database_url.get_secret_value()
-        secrets = [raw_url]
-        password = urlsplit(raw_url).password
-        if password:
-            secrets.append(unquote(password))
+        secrets: list[str] = []
+        if self.database_url is not None:
+            raw_url = self.database_url.get_secret_value()
+            secrets.append(raw_url)
+            password = urlsplit(raw_url).password
+            if password:
+                secrets.append(unquote(password))
+        for key in (
+            self.tavily_api_key,
+            self.firecrawl_api_key,
+            self.sam_gov_api_key,
+            self.anthropic_api_key,
+        ):
+            if key is not None:
+                secrets.append(key.get_secret_value())
         return secrets
 
 

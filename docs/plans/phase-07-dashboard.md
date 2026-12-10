@@ -1,6 +1,6 @@
 # Phase 7: Dashboard
 
-Status: quality gate passed on 2026-12-07. Phase 8 has not started.
+Status: quality gate passed on 2026-12-07. Phase 8 is in [phase-08-live-providers.md](phase-08-live-providers.md).
 
 ## Goal
 

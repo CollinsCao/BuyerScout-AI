@@ -173,7 +173,7 @@ class Provenance(BaseModel):
     model: str | None = None
     prompt_version: str | None = None
     schema_version: str
-    analysis_source: Literal["fake_provider", "fixture"]
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"]
 
 
 class ProductProfile(BaseModel):
@@ -218,6 +218,8 @@ class SearchQuery(BaseModel):
 
     text: str = Field(min_length=1, max_length=300)
     purpose: Literal["buyer_discovery", "competitor_research"]
+    intent: str = Field(default="role_search", min_length=1, max_length=80)
+    rationale: str = Field(default="", max_length=300)
 
 
 class SearchPlan(BaseModel):
@@ -243,7 +245,7 @@ class TargetingResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    analysis_source: Literal["fake_provider", "fixture"]
+    analysis_source: Literal["fake_provider", "fixture", "live_provider"]
     industry_id: str
     industry_pack_version: int
     industry_pack_hash: str
@@ -289,6 +291,8 @@ class QueryTemplate(BaseModel):
 
     purpose: Literal["buyer_discovery", "competitor_research"]
     text: str = Field(min_length=1, max_length=300)
+    intent: str = Field(default="role_search", min_length=1, max_length=80)
+    rationale: str = Field(default="", max_length=300)
 
     @field_validator("text")
     @classmethod
