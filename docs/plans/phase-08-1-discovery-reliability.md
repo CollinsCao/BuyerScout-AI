@@ -1,5 +1,7 @@
 # Phase 8.1 — Live discovery reliability
 
+Phase 8.2 follows this plan in [phase-08-2-search-quality.md](phase-08-2-search-quality.md). The version 2 pack behavior below is the Phase 8.1 record. The current pack is version 3.
+
 Status: implemented offline. A second live research run is prepared and has not been executed.
 
 ## What the first live run showed

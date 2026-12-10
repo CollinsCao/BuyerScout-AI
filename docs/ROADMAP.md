@@ -1,7 +1,7 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 8.1 discovery reliability is the active gate. The first controlled live research run was `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. Do not start Phase 9. Do not run another live research until the operator asks.
-Last updated: 2026-12-08.
+Status: Phase 8.2 search quality and evidence reliability is implemented and waiting for a final offline review. Both controlled live research runs were partial and found zero qualified buyers. Do not start Phase 9. Do not run the prepared live validation until the operator asks.
+Last updated: 2026-12-09.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
@@ -135,7 +135,7 @@ Acceptance criteria:
 5. If credentials are not available, the phase records that blocker and does not substitute fabricated provider output.
 6. CI still has no provider credentials and still passes the offline suite.
 
-Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses and mock transports. A later controlled check verified one Tavily search and one Anthropic ping. One bounded research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, finished `completed_partial` with zero qualified buyers. That run has not been rewritten. Phase 8.1, in [plans/phase-08-1-discovery-reliability.md](plans/phase-08-1-discovery-reliability.md), changes query planning, source classification, and fetch diagnostics. It does not claim that real-world buyer discovery has been demonstrated. From `backend/`, `uv run python -m app.live_smoke` remains preflight only.
+Implemented in [plans/phase-08-live-providers.md](plans/phase-08-live-providers.md). Adapters are contract-tested with hand-authored responses and mock transports. A later controlled check verified one Tavily search and one Anthropic ping. One bounded research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, finished `completed_partial` with zero qualified buyers. That run has not been rewritten. Phase 8.1, in [plans/phase-08-1-discovery-reliability.md](plans/phase-08-1-discovery-reliability.md), changes query planning, source classification, and fetch diagnostics. Phase 8.2, in [plans/phase-08-2-search-quality.md](plans/phase-08-2-search-quality.md), follows the second partial live run. Neither phase claims that real-world buyer discovery has been demonstrated. From `backend/`, `uv run python -m app.live_smoke` remains preflight only.
 
 ## Phase 9 — Evaluation
 

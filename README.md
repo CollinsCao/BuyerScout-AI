@@ -58,6 +58,7 @@ An empty result is a valid outcome. The system must not fill a shortlist with un
 | [docs/plans/phase-07-dashboard.md](docs/plans/phase-07-dashboard.md) | Phase 7 implementation plan |
 | [docs/plans/phase-08-live-providers.md](docs/plans/phase-08-live-providers.md) | Phase 8 implementation plan |
 | [docs/plans/phase-08-1-discovery-reliability.md](docs/plans/phase-08-1-discovery-reliability.md) | Phase 8.1 discovery reliability |
+| [docs/plans/phase-08-2-search-quality.md](docs/plans/phase-08-2-search-quality.md) | Phase 8.2 search quality and evidence reliability |
 | [docs/adr/006-discovery-and-iteration.md](docs/adr/006-discovery-and-iteration.md) | Source classification and bounded iteration |
 
 ## Architecture in brief
@@ -305,7 +306,13 @@ Playwright used demo mode. The API container did not call Tavily, Firecrawl, SAM
 
 ## Phase 8.1 discovery reliability
 
-The first controlled live research run remains `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. Phase 8.1 separates trade-data publishers from buyer candidates, plans more than one commercial query intent, and records sanitized fetch failures. It does not show that a real buyer has been discovered. The prepared retest is documented in the phase plan and has not been run.
+The first controlled live research run, `1f9d3eef-79bb-45d6-b618-ebeb1364361c`, was `LIVE_RESEARCH_PARTIAL` with `ZERO_QUALIFIED_BUYERS`. Phase 8.1 separates trade-data publishers from buyer candidates, plans more than one commercial query intent, and records sanitized fetch failures.
+
+The second controlled live research run, `aa07d3f6-d2c9-499f-aa5e-9d9262578352`, was also partial. Its classifications were `LIVE_RETEST_PARTIAL`, `ENGINEERING_PARTIAL`, `COMPANY_EXTRACTION_LIVE_VERIFIED`, `PAGE_FETCHED_BUT_NO_VERIFIED_EVIDENCE`, and `ZERO_QUALIFIED_BUYERS`. The full Anthropic company-extraction schema was accepted. No verified commercial claim was kept. No qualified buyer has been found.
+
+## Phase 8.2 search quality and evidence reliability
+
+Phase 8.2 addresses the search, classification, name, fetch-budget, content-quality, and partial-persistence defects observed in those runs. The home-appliances pack is version 3. The qualification threshold remains 60. Offline tests do not establish real-world buyer-discovery accuracy. The prepared final validation is in [docs/plans/phase-08-2-search-quality.md](docs/plans/phase-08-2-search-quality.md) and has not been executed.
 
 ## How to work in this repository
 

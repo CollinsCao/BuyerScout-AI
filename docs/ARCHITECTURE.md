@@ -167,7 +167,7 @@ After a search, deterministic code chooses the next query from what that batch r
 
 ### Source class and identity
 
-A search result is classified from its title and snippet as `potential_buyer_website`, `discovery_source`, `contextual_source`, `irrelevant_source`, or `unknown_source`. The class is not a domain blacklist. A discovery, contextual, or irrelevant publisher is stored as a discovery record. It is not a company. A named lead is stored only when the text uses an explicit label such as `Listed distributor:`. Resolving that lead spends a search. A snippet never verifies a claim.
+A search result is classified from its title and snippet as `potential_buyer_website`, `discovery_source`, `contextual_source`, `irrelevant_source`, or `unknown_source`. The class is not a domain blacklist. Market outlooks, market-size forecasts, industry statistics, and product roundups are contextual. A discovery, contextual, or irrelevant publisher is stored as a discovery record. It is not a company. An unknown source can still be fetched, after a likely commercial page. A named lead is stored only when the text supports an organization name. A fused list marker is a provisional normalization, and a product-category phrase is not an organization. The original snippet is kept. Resolving a supported lead spends a search. A snippet never verifies a claim.
 
 `unknown_source` and `potential_buyer_website` can become a provisional company. The provisional name is the registrable domain, or `Unconfirmed organization` when there is no domain. The search title is not a verified name. `identity_status` becomes `confirmed` only after a retrieved page excerpt contains the canonical name. A supported organization name is a multi-word name with a commercial suffix, or an explicit lead label, written in the source text. Instruction text and a single ambiguous token do not name a company. `legacy_unknown` is an older row whose stored name is not supported by a retrieved page. Scores, evidence, qualification, and the run outcome stay as they were.
 
@@ -367,7 +367,7 @@ Use the strongest eligible group. Additional signals are listed in the explanati
 
 Start at 0 and add points, with a cap of 10:
 
-- +4 when a page extract from the company registrable domain has a content hash.
+- +4 when a page extract from the company registrable domain has a content hash and its content is substantive. A boilerplate or insufficient page scores 0 for this term. HTTP 200 and a content hash are not commercial evidence. Stored historical scores are not recomputed.
 - +3 when at least two material claims are verified.
 - +2 when verified evidence comes from at least two registrable domains.
 - +1 when every cited evidence row has `retrieved_at`.
@@ -589,7 +589,7 @@ The 14-day figure is the default `reverify_after_days` in the pack freshness pol
 
 Settings may lower these defaults. They must not raise them above a server-side ceiling equal to the defaults during the MVP.
 
-Phase 3 counts provider attempts against that table. A search call uses `max_search_queries`. An LLM call uses `max_llm_calls`. A page fetch uses `max_pages_per_company * max_discovered_companies`. A procurement call uses `max_search_queries`, because the table has no separate procurement cap and this phase does not add one. There is no dollar price. Each attempt, including a retry, consumes one unit and is not refunded. A started attempt is settled once when the provider raises, when an unexpected exception escapes, or when the task is cancelled. Cancellation does not continue the retry loop and does not refund the attempt. A reservation released before the call starts is not an attempt. A URL-policy rejection made before the adapter is called does not consume the fetch budget.
+Phase 3 counts provider attempts against that table. A search call uses `max_search_queries`. An LLM call uses `max_llm_calls`. A page fetch uses `max_pages_per_company * max_discovered_companies`. A procurement call uses `max_search_queries`, because the table has no separate procurement cap and this phase does not add one. There is no dollar price. Each attempt, including a retry, consumes one unit and is not refunded. A started attempt is settled once when the provider raises, when an unexpected exception escapes, or when the task is cancelled. Cancellation does not continue the retry loop and does not refund the attempt. A reservation released before the call starts is not an attempt. When another useful search iteration remains and more than one fetch unit is left, the workflow leaves one unit unused and does not start a retry of a lower-priority page. That choice does not raise the ceiling. A URL-policy rejection made before the adapter is called does not consume the fetch budget.
 
 The ledger belongs to one `ProviderRun` from `open_run`. Concurrent calls on that run share its lock and cannot pass the ceiling together. Another run has another ledger. The registry does not keep a process-wide ledger. A run may lower a limit. It cannot raise one above the limits approved for that registry. A search or procurement request whose `run_id` differs from the owning run is rejected before a provider call. A request with no `run_id` is assigned the owning run's id.
 
