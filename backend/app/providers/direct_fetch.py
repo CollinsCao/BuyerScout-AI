@@ -27,6 +27,8 @@ USER_AGENT = "BuyerScoutAI/0.1 (+https://github.com/CollinsCao/BuyerScout-AI; pu
 _ALLOWED = ("text/html", "text/plain", "application/xhtml+xml")
 _REDIRECTS = {301, 302, 303, 307, 308}
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template"})
+_BOILERPLATE_TAGS = frozenset({"nav", "footer", "aside"})
+_BOILERPLATE_HINTS = ("cookie", "consent", "gdpr", "newsletter", "sidebar")
 _BLOCK_TAGS = frozenset(
     {
         "address",
@@ -167,9 +169,10 @@ class DirectPageFetcher:
 def html_to_text(body: bytes, content_type: str | None) -> str:
     """Convert a public page to text with the standard-library HTML parser.
 
-    Script, style, noscript, template, and comment content is omitted. An
-    unclosed skipped element omits the rest of the page. Character references
-    are decoded. The parser does not fetch links or run a browser.
+    Script, style, noscript, template, comment, navigation, footer, and cookie
+    content is omitted. An unclosed skipped element omits the rest of the page.
+    Character references are decoded. The parser does not fetch links or run a
+    browser.
     """
     decoded = body.decode("utf-8", errors="replace")
     media = (content_type or "").split(";", 1)[0].strip().lower()
@@ -189,14 +192,25 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._skip = 0
+        self._hide = 0
+        self._hide_stack: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        del attrs
         name = tag.lower()
+        if self._skip:
+            if name in _SKIP_TAGS:
+                self._skip += 1
+            return
+        if self._hide:
+            self._hide_stack.append(name)
+            self._hide += 1
+            return
         if name in _SKIP_TAGS:
             self._skip += 1
             return
-        if self._skip:
+        if _boilerplate_element(name, attrs):
+            self._hide_stack.append(name)
+            self._hide += 1
             return
         if name in _BLOCK_TAGS:
             self.parts.append("\n")
@@ -205,11 +219,14 @@ class _TextExtractor(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         name = tag.lower()
-        if name in _SKIP_TAGS:
-            if self._skip:
-                self._skip -= 1
+        if name in _SKIP_TAGS and self._skip:
+            self._skip -= 1
             return
-        if self._skip:
+        if self._hide and self._hide_stack and self._hide_stack[-1] == name:
+            self._hide_stack.pop()
+            self._hide -= 1
+            return
+        if self._skip or self._hide:
             return
         if name in _BLOCK_TAGS or name in _CELL_TAGS:
             self.parts.append("\n")
@@ -219,9 +236,23 @@ class _TextExtractor(HTMLParser):
         self.handle_endtag(tag)
 
     def handle_data(self, data: str) -> None:
-        if self._skip or not data:
+        if self._skip or self._hide or not data:
             return
         self.parts.append(data)
+
+
+def _boilerplate_element(name: str, attrs: list[tuple[str, str | None]]) -> bool:
+    """Hide navigation, footers, and cookie elements. Do not hide the page body."""
+    if name in _BOILERPLATE_TAGS:
+        return True
+    for key, value in attrs:
+        folded_key = key.lower()
+        folded = (value or "").casefold()
+        if folded_key == "role" and folded in {"navigation", "contentinfo", "banner"}:
+            return True
+        if folded_key in {"class", "id"} and any(hint in folded for hint in _BOILERPLATE_HINTS):
+            return True
+    return False
 
     def handle_comment(self, data: str) -> None:
         del data

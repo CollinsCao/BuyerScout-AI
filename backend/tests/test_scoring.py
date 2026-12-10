@@ -33,9 +33,7 @@ def _facts(**updates: object) -> CompanyScoreInput:
             ScoreClaim("product_relevance", "residential_dishwashers", "verified", (0,)),
             ScoreClaim("us_presence", "verified", "verified", (0,)),
         ),
-        evidence=(
-            ScoreEvidence("page_extract", "importer.example", "a" * 64, True),
-        ),
+        evidence=(ScoreEvidence("page_extract", "importer.example", "a" * 64, True),),
         company_domain="importer.example",
     )
     values = base.__dict__ | updates
@@ -61,6 +59,28 @@ def test_importer_score_matches_the_hand_calculation() -> None:
     assert scored.earned == 68
     assert scored.applicable == 85
     assert scored.qualification == "qualified"
+
+
+def test_boilerplate_page_does_not_receive_hash_points() -> None:
+    hashed = score_company(_facts(), _pack())
+    boilerplate = score_company(
+        _facts(
+            evidence=(
+                ScoreEvidence(
+                    "page_extract",
+                    "importer.example",
+                    "a" * 64,
+                    True,
+                    "boilerplate",
+                ),
+            )
+        ),
+        _pack(),
+    )
+
+    assert hashed.components["evidence_quality"] - boilerplate.components["evidence_quality"] == 4
+    assert boilerplate.components["evidence_quality"] == 4
+    assert boilerplate.earned == hashed.earned - 4
 
 
 def test_missing_geography_and_commercial_fit_follow_the_rubric() -> None:

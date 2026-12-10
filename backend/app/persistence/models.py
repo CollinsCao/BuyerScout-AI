@@ -36,7 +36,22 @@ _CLAIM_TYPE = (
 )
 _CLAIM_STATUS = "status IN ('verified', 'inferred', 'unverified', 'contradicted')"
 _ROLE_STATUS = "status IN ('verified', 'inferred')"
-_QUALIFICATION = "qualification IN ('qualified', 'unqualified', 'rejected')"
+_QUALIFICATION = "qualification IN ('qualified', 'unqualified', 'rejected', 'unprocessed')"
+_PROCESSING = "processing_status IN ('scored', 'unprocessed')"
+_SCORE = (
+    "(processing_status = 'scored' AND qualification IN ('qualified', 'unqualified', 'rejected') "
+    "AND score_earned IS NOT NULL AND score_applicable IS NOT NULL "
+    "AND score_earned >= 0 AND score_applicable >= 0 AND score_earned <= score_applicable) "
+    "OR (processing_status = 'unprocessed' AND qualification = 'unprocessed' "
+    "AND score_earned IS NULL AND score_applicable IS NULL)"
+)
+_CONTENT = (
+    "content_quality IS NULL OR content_quality IN "
+    "('substantive', 'boilerplate', 'insufficient', 'unassessed')"
+)
+_EVIDENCE_CONTENT = (
+    "content_quality IN ('substantive', 'boilerplate', 'insufficient', 'unassessed')"
+)
 _IDENTITY = "identity_status IN ('provisional', 'confirmed', 'legacy_unknown')"
 _SOURCE_CLASS = (
     "source_class IN ('potential_buyer_website', 'discovery_source', 'contextual_source', "
@@ -204,10 +219,9 @@ class RunCompanyRow(Base):
     __table_args__ = (
         CheckConstraint(_QUALIFICATION, name="ck_run_companies_qualification"),
         CheckConstraint(_IDENTITY, name="ck_run_companies_identity_status"),
-        CheckConstraint(
-            "score_earned >= 0 AND score_applicable >= 0 AND score_earned <= score_applicable",
-            name="ck_run_companies_score",
-        ),
+        CheckConstraint(_PROCESSING, name="ck_run_companies_processing_status"),
+        CheckConstraint(_SCORE, name="ck_run_companies_score"),
+        CheckConstraint(_CONTENT, name="ck_run_companies_content_quality"),
     )
 
     run_id: Mapped[uuid.UUID] = mapped_column(
@@ -221,8 +235,8 @@ class RunCompanyRow(Base):
         primary_key=True,
     )
     qualification: Mapped[str] = mapped_column(String(32))
-    score_earned: Mapped[int] = mapped_column(Integer)
-    score_applicable: Mapped[int] = mapped_column(Integer)
+    score_earned: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    score_applicable: Mapped[int | None] = mapped_column(Integer, nullable=True)
     component_scores: Mapped[dict[str, int]] = mapped_column(JSONB)
     explanation: Mapped[str] = mapped_column(Text)
     product_relevance_summary: Mapped[str] = mapped_column(Text)
@@ -231,13 +245,23 @@ class RunCompanyRow(Base):
         default="provisional",
         server_default="provisional",
     )
+    processing_status: Mapped[str] = mapped_column(
+        String(32),
+        default="scored",
+        server_default="scored",
+    )
+    content_quality: Mapped[str | None] = mapped_column(String(32))
+    extraction_outcome: Mapped[str | None] = mapped_column(String(80))
 
 
 class EvidenceRow(Base):
     """A sourced excerpt. Timestamps are stored and are not inferred on read."""
 
     __tablename__ = "evidence"
-    __table_args__ = (CheckConstraint(_SOURCE, name="ck_evidence_source_type"),)
+    __table_args__ = (
+        CheckConstraint(_SOURCE, name="ck_evidence_source_type"),
+        CheckConstraint(_EVIDENCE_CONTENT, name="ck_evidence_content_quality"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     company_id: Mapped[uuid.UUID] = mapped_column(
@@ -263,6 +287,11 @@ class EvidenceRow(Base):
     http_status: Mapped[int | None] = mapped_column(Integer)
     provider: Mapped[str] = mapped_column(String(80))
     byte_length: Mapped[int | None] = mapped_column(Integer)
+    content_quality: Mapped[str] = mapped_column(
+        String(32),
+        default="unassessed",
+        server_default="unassessed",
+    )
 
 
 class ClaimRow(Base):

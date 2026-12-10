@@ -57,10 +57,18 @@ async def call_with_retry[T](
     sleep: Callable[[float], Awaitable[None]],
     jitter: Callable[[], float],
     deadline: float | None,
+    attempt_limit: int | None = None,
 ) -> T:
-    """Run an operation until it succeeds, the budget ends, or retries stop."""
+    """Run an operation until it succeeds, the budget ends, or retries stop.
+
+    `attempt_limit` can be lower than the policy maximum. It cannot raise it.
+    A started attempt is still not refunded.
+    """
     last_error: ProviderError | None = None
-    for attempt in range(1, policy.max_attempts + 1):
+    ceiling = policy.max_attempts
+    if attempt_limit is not None:
+        ceiling = max(1, min(attempt_limit, policy.max_attempts))
+    for attempt in range(1, ceiling + 1):
         if deadline is not None and clock.monotonic() >= deadline:
             message = "run deadline exceeded"
             raise ProviderError(message, code="budget_exhausted")
@@ -76,7 +84,7 @@ async def call_with_retry[T](
         except ProviderError as exc:
             await _settle_failure(budget, budget_operation)
             last_error = exc
-            if not _should_retry(exc, attempt, policy):
+            if not _should_retry(exc, attempt, policy, limit=ceiling):
                 raise
             delay = _retry_delay(exc, attempt, policy, clock, deadline, jitter)
             if delay is None:
@@ -116,8 +124,15 @@ async def _settle_success(budget: BudgetLedger, operation: str) -> None:
     await asyncio.shield(budget.succeed(operation))
 
 
-def _should_retry(exc: ProviderError, attempt: int, policy: RequestPolicy) -> bool:
-    if attempt >= policy.max_attempts:
+def _should_retry(
+    exc: ProviderError,
+    attempt: int,
+    policy: RequestPolicy,
+    *,
+    limit: int | None = None,
+) -> bool:
+    ceiling = policy.max_attempts if limit is None else min(policy.max_attempts, limit)
+    if attempt >= ceiling:
         return False
     if exc.status_code in _PERMANENT_STATUS:
         return False

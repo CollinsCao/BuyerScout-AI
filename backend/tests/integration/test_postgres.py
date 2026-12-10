@@ -575,6 +575,159 @@ def test_historical_identity_migration_preserves_scores_and_outcomes(database_ur
         drop_migration_database(database_url)
 
 
+def test_unprocessed_migration_preserves_scored_rows(database_url: str) -> None:
+    """An old scored row keeps its points when content columns are added."""
+    target = migration_database_url(database_url)
+    recreate_migration_database(database_url)
+    try:
+        _upgrade_to(target, "0005_historical_identity")
+        from app.persistence.store import build_engine
+
+        engine = build_engine(target)
+        run_id = uuid4()
+        company_id = uuid4()
+        evidence_id = uuid4()
+        excerpt = "We collect cookies to remember this browser."
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS ck_run_companies_score"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_qualification"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_processing_status"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies DROP CONSTRAINT IF EXISTS "
+                        "ck_run_companies_content_quality"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE evidence DROP CONSTRAINT IF EXISTS ck_evidence_content_quality"
+                    )
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS processing_status")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS content_quality")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies DROP COLUMN IF EXISTS extraction_outcome")
+                )
+                connection.execute(
+                    text("ALTER TABLE evidence DROP COLUMN IF EXISTS content_quality")
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies ADD CONSTRAINT ck_run_companies_qualification "
+                        "CHECK (qualification IN ('qualified', 'unqualified', 'rejected'))"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "ALTER TABLE run_companies ADD CONSTRAINT ck_run_companies_score "
+                        "CHECK (score_earned >= 0 AND score_applicable >= 0 "
+                        "AND score_earned <= score_applicable)"
+                    )
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies ALTER COLUMN score_earned SET NOT NULL")
+                )
+                connection.execute(
+                    text("ALTER TABLE run_companies ALTER COLUMN score_applicable SET NOT NULL")
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO research_runs (id, industry_id, industry_pack_version, "
+                        "industry_pack_hash, status, input_payload, budgets, usage, created_at, "
+                        "provider_mode) VALUES (:id, 'home_appliances', 2, :hash, "
+                        "'completed_partial', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, NOW(), 'live')"
+                    ),
+                    {"id": run_id, "hash": _HASH},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO companies (id, canonical_name, alternative_names, "
+                        "alternative_domains, geographies, products_and_services, created_at, "
+                        "updated_at) VALUES (:id, 'historical.example', ARRAY[]::text[], "
+                        "ARRAY[]::text[], '[]'::jsonb, '[]'::jsonb, NOW(), NOW())"
+                    ),
+                    {"id": company_id},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO run_companies (run_id, company_id, qualification, "
+                        "score_earned, score_applicable, component_scores, explanation, "
+                        "product_relevance_summary, identity_status) VALUES (:run_id, "
+                        ":company_id, 'unqualified', 4, 85, '{\"evidence_quality\": 4}'::jsonb, "
+                        "'historical score', 'historical', 'provisional')"
+                    ),
+                    {"run_id": run_id, "company_id": company_id},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO evidence (id, company_id, run_id, url, registrable_domain, "
+                        "source_type, retrieved_at, freshness_policy, excerpt, provider) "
+                        "VALUES (:id, :company_id, :run_id, 'https://historical.example/page', "
+                        "'historical.example', 'page_extract', NOW(), 'reverify_after_14_days', "
+                        ":excerpt, 'direct_fetch')"
+                    ),
+                    {
+                        "id": evidence_id,
+                        "company_id": company_id,
+                        "run_id": run_id,
+                        "excerpt": excerpt,
+                    },
+                )
+        finally:
+            engine.dispose()
+        _upgrade_to(target, "head")
+        engine = build_engine(target)
+        try:
+            with engine.connect() as connection:
+                row = connection.execute(
+                    text(
+                        "SELECT score_earned, score_applicable, qualification, processing_status, "
+                        "explanation FROM run_companies WHERE run_id = :id"
+                    ),
+                    {"id": run_id},
+                ).one()
+                evidence = connection.execute(
+                    text("SELECT excerpt, content_quality FROM evidence WHERE id = :id"),
+                    {"id": evidence_id},
+                ).one()
+                run = connection.execute(
+                    text("SELECT status, stop_reason FROM research_runs WHERE id = :id"),
+                    {"id": run_id},
+                ).one()
+        finally:
+            engine.dispose()
+        assert row.score_earned == 4
+        assert row.score_applicable == 85
+        assert row.qualification == "unqualified"
+        assert row.processing_status == "scored"
+        assert row.explanation == "historical score"
+        assert evidence.excerpt == excerpt
+        assert evidence.content_quality == "unassessed"
+        assert run.status == "completed_partial"
+        assert run.stop_reason is None
+    finally:
+        drop_migration_database(database_url)
+
+
 def _upgrade_to(url: str, revision: str) -> None:
     from pathlib import Path
 

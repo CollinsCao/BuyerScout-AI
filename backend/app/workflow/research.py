@@ -53,6 +53,7 @@ from app.providers.contracts import (
 from app.providers.errors import ProviderError
 from app.providers.llm import LlmMessage, StructuredCompletion
 from app.providers.registry import ProviderRun
+from app.workflow.content import assess_content
 from app.workflow.domains import company_key, host_of, normalized_name, registrable_domain
 from app.workflow.extraction import (
     CandidateExtraction,
@@ -82,6 +83,7 @@ from app.workflow.sources import (
     accept_organization_names,
     classify_source,
     extract_leads,
+    name_normalization_notes,
     normalize_query,
 )
 
@@ -91,9 +93,12 @@ os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 _VERIFIED_SOURCES = frozenset({"page_extract", "procurement_notice"})
 _COMMERCIAL_INTENTS = (
     "wholesale_catalog",
+    "distributor_listing",
     "dealer_network",
-    "private_label",
+    "wholesale_account",
     "supplier_partnership",
+    "private_label",
+    "distribution_operations",
     "purchasing_organization",
     "role_search",
 )
@@ -152,6 +157,7 @@ class _Page:
     provider: str
     source_type: Literal["page_extract", "procurement_notice"] = "page_extract"
     evidence_id: UUID | None = None
+    content_quality: str = "unassessed"
 
 
 @dataclass
@@ -191,6 +197,10 @@ class _Company:
     identity_status: Literal["provisional", "confirmed"] = "provisional"
     fetch_failures: list[_FetchFailure] = field(default_factory=list)
     attempted_urls: list[str] = field(default_factory=list)
+    deferred: bool = False
+    unprocessed_reason: str = ""
+    content_quality: str | None = None
+    extraction_outcome: str = ""
 
 
 @dataclass
@@ -224,6 +234,7 @@ class _Workflow:
     candidates: list[SearchResult] = field(default_factory=list)
     batch_leads: list[str] = field(default_factory=list)
     iteration_feedback: list[dict[str, str]] = field(default_factory=list)
+    fetch_blocked: bool = False
 
     async def interpret_product(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
@@ -371,6 +382,7 @@ class _Workflow:
             self.candidates.append(by_url[url])
         self._collect_leads(extraction.organization_names)
         self._apply_search_feedback()
+        self._checkpoint("extract_candidates")
         return {}
 
     async def resolve_entities(self, state: ResearchState) -> ResearchState:
@@ -408,7 +420,14 @@ class _Workflow:
             return {}
         self._report("researching")
         page_limit = self.run.budget.limits.max_pages_per_company
-        for company in self.companies:
+        ordered = sorted(
+            self.companies,
+            key=lambda company: _fetch_priority(company, self.source_classes),
+            reverse=True,
+        )
+        for company in ordered:
+            if self.fetch_blocked:
+                break
             if company.score is not None:
                 continue
             fetched = {page.url for page in company.pages}
@@ -419,26 +438,66 @@ class _Workflow:
                 if distinct_urls >= page_limit:
                     break
                 if self.run.remaining_seconds() <= 0:
-                    return self._stop("budget_exhausted")
+                    company.deferred = True
+                    company.unprocessed_reason = (
+                        "run deadline expired before this page was requested"
+                    )
+                    self.fetch_blocked = True
+                    break
+                high_priority = self.source_classes.get(url) == "potential_buyer_website"
+                remaining_fetches = _fetch_units_remaining(self.run)
+                attempt_limit = fetch_attempt_limit(
+                    high_priority=high_priority,
+                    remaining_fetches=remaining_fetches,
+                    another_iteration=self._another_iteration_possible(),
+                    policy_attempts=self.run.request_policy.max_attempts,
+                )
+                if attempt_limit <= 0:
+                    company.deferred = True
+                    if remaining_fetches <= 0:
+                        company.unprocessed_reason = (
+                            "fetch budget exhausted before this page was requested"
+                        )
+                        self.fetch_blocked = True
+                    else:
+                        company.unprocessed_reason = (
+                            "fetch unit reserved for a later search iteration"
+                        )
+                    break
+                company.deferred = False
                 company.attempted_urls.append(url)
                 distinct_urls += 1
                 before = self.run.budget.attempted["fetch"]
                 started = time.perf_counter()
                 try:
-                    response = await self.run.fetch(url)
+                    response = await self.run.fetch(url, attempt_limit=attempt_limit)
                 except ProviderError as exc:
+                    consumed = self.run.budget.attempted["fetch"] - before
+                    if exc.code == "budget_exhausted" and consumed == 0:
+                        company.attempted_urls.pop()
+                        company.deferred = True
+                        company.unprocessed_reason = (
+                            "fetch budget exhausted before this page was requested"
+                        )
+                        self.fetch_blocked = True
+                        self._note(self.errors, exc.code)
+                        break
                     if exc.code == "budget_exhausted":
-                        return self._fail(exc)
+                        self.fetch_blocked = True
                     self._record_fetch_failure(
                         company,
                         url,
                         exc,
-                        attempt_count=max(1, self.run.budget.attempted["fetch"] - before),
+                        attempt_count=max(1, consumed),
                         elapsed_ms=int((time.perf_counter() - started) * 1000),
                     )
                     self._note(self.errors, f"{exc.code}: {url}")
+                    if self.fetch_blocked:
+                        break
                     continue
                 content = response.content
+                quality = assess_content(content)
+                company.content_quality = quality
                 company.page_texts.append(content)
                 company.pages.append(
                     _Page(
@@ -448,6 +507,7 @@ class _Workflow:
                         retrieved_at=response.retrieved_at,
                         http_status=response.http_status,
                         provider=response.provider,
+                        content_quality=quality,
                     )
                 )
         return {}
@@ -458,7 +518,13 @@ class _Workflow:
         for company in self.companies:
             if company.facts is not None or not company.pages:
                 continue
+            if all(page.content_quality != "substantive" for page in company.pages):
+                company.facts = CompanyExtraction()
+                company.extraction_outcome = "skipped_unusable"
+                company.page_texts.clear()
+                continue
             merged = CompanyExtraction()
+            company.extraction_outcome = "not_reached"
             live_pages: list[tuple[datetime, str]] = []
             for index, page_text in enumerate(company.page_texts):
                 try:
@@ -497,6 +563,7 @@ class _Workflow:
                     merged.canonical_name or company.name,
                 )
             company.facts = merged
+            company.extraction_outcome = "validated"
             company.page_texts.clear()
             if merged.canonical_name:
                 company.name = merged.canonical_name
@@ -595,6 +662,8 @@ class _Workflow:
         for company in self.companies:
             if company.score is not None:
                 continue
+            if company.deferred and not company.pages and not company.attempted_urls:
+                continue
             facts = company.facts or CompanyExtraction()
             scored = score_company(_score_input(company, facts, self, roles), self.pack)
             company.score = scored
@@ -607,6 +676,8 @@ class _Workflow:
     async def decide_iteration(self, state: ResearchState) -> ResearchState:
         if state.get("stop_reason"):
             return {}
+        if self.fetch_blocked:
+            return self._stop("budget_exhausted")
         if self.qualified_count >= self.run.budget.limits.target_qualified:
             return self._stop("target_met")
         if self.run.remaining_seconds() <= 0:
@@ -620,6 +691,7 @@ class _Workflow:
     async def persist_results(self, state: ResearchState) -> ResearchState:
         reason = state.get("stop_reason") or self.stop_reason or "no_new_domains"
         self.stop_reason = reason
+        self._persist_unprocessed()
         status = _status(reason, _persisted_count(self.companies), len(self.errors))
         self._report("persisting")
         with self.sessions.transaction() as store:
@@ -748,6 +820,9 @@ class _Workflow:
                         f"product_relevance={company.score.components['product_relevance']}"
                     ),
                     identity_status=company.identity_status,
+                    processing_status="scored",
+                    content_quality=company.content_quality,
+                    extraction_outcome=company.extraction_outcome or "not_reached",
                 )
             )
             for failure in company.fetch_failures:
@@ -763,6 +838,57 @@ class _Workflow:
                     elapsed_ms=failure.elapsed_ms,
                     retryable=failure.retryable,
                 )
+
+    def _persist_unprocessed(self) -> None:
+        """Store discovered candidates that never received a score.
+
+        The row keeps the provider URL and any page that was actually fetched.
+        It does not invent a score, a claim, or a qualification.
+        """
+        for company in self.companies:
+            if company.company_id is not None or company.score is not None:
+                continue
+            if not company.urls and not company.domain:
+                continue
+            reason = (
+                company.unprocessed_reason
+                or "Discovered from a provider URL and not scored before the run stopped."
+            )
+            with self.sessions.transaction() as store:
+                created = store.create_company(
+                    NewCompany(
+                        canonical_name=company.name or company.domain or "Unconfirmed organization",
+                        canonical_domain=company.domain,
+                        website_url=company.urls[0] if company.urls else None,
+                    )
+                )
+                company.company_id = created.id
+                for page in company.pages:
+                    evidence = store.add_evidence(
+                        _page_evidence(company, page, self.run_id, self.pack.freshness_policy.id)
+                    )
+                    page.evidence_id = evidence.id
+                store.save_run_company(
+                    NewRunCompany(
+                        run_id=self.run_id,
+                        company_id=created.id,
+                        qualification="unprocessed",
+                        score_earned=None,
+                        score_applicable=None,
+                        component_scores={},
+                        explanation=reason[:4000],
+                        product_relevance_summary="",
+                        identity_status="provisional",
+                        processing_status="unprocessed",
+                        content_quality=company.content_quality,
+                        extraction_outcome=company.extraction_outcome or "not_reached",
+                    )
+                )
+
+    def _another_iteration_possible(self) -> bool:
+        if self.iteration >= self.run.budget.limits.max_iterations:
+            return False
+        return self.cursor < len(self.queries)
 
     def _fail(self, exc: ProviderError) -> ResearchState:
         self._note(self.errors, exc.code)
@@ -781,7 +907,14 @@ class _Workflow:
         usage = {key: int(value) for key, value in self.run.budget.attempted.items()}
         usage["queries_executed"] = len(self.executed_queries)
         usage["companies_discovered"] = len(self.companies)
-        usage["companies_researched"] = _persisted_count(self.companies)
+        usage["companies_researched"] = sum(
+            1 for company in self.companies if company.score is not None
+        )
+        usage["unprocessed_companies"] = sum(
+            1
+            for company in self.companies
+            if company.score is None and company.company_id is not None
+        )
         usage["qualified_companies"] = self.qualified_count
         for operation, count in self.run.budget.failed.items():
             if count:
@@ -843,7 +976,10 @@ class _Workflow:
                         source_url=result.url,
                         lead_name=names[0] if names else None,
                         outcome="unresolved" if names else "rejected",
-                        note=_lead_note(names),
+                        note=_lead_note(
+                            names,
+                            name_normalization_notes(result.title, result.snippet),
+                        ),
                     )
         for name in proposed:
             if not accept_organization_names([name], _batch_text(self.batch)):
@@ -997,6 +1133,7 @@ class _Workflow:
                 "next_intent": nxt.intent if nxt else "",
                 "reason": (nxt.rationale if nxt else reason)[:300],
                 "search_remaining": str(max(0, search_limit - self.run.budget.attempted["search"])),
+                "fetch_remaining": str(_fetch_units_remaining(self.run)),
                 "llm_remaining": str(max(0, llm_limit - self.run.budget.attempted["llm"])),
             }
         )
@@ -1034,11 +1171,25 @@ class _Workflow:
 
     def _checkpoint(self, node_name: str) -> None:
         self.sequence += 1
+        latest = self.iteration_feedback[-1] if self.iteration_feedback else {}
         state = {
             "iteration": str(self.iteration),
             "queries": str(len(self.executed_queries)),
             "companies": str(len(self.companies)),
             "discoveries": str(self.discovery_count),
+            "search_remaining": str(
+                max(
+                    0,
+                    self.run.budget.limits.max_search_queries - self.run.budget.attempted["search"],
+                )
+            ),
+            "fetch_remaining": str(_fetch_units_remaining(self.run)),
+            "llm_remaining": str(
+                max(0, self.run.budget.limits.max_llm_calls - self.run.budget.attempted["llm"])
+            ),
+            "feedback": latest.get("next_intent", ""),
+            "feedback_observation": latest.get("observation", ""),
+            "unprocessed": str(sum(1 for company in self.companies if company.score is None)),
         }
         with self.sessions.transaction() as store:
             store.add_checkpoint(
@@ -1242,13 +1393,16 @@ def _outcome(workflow: _Workflow) -> ResearchOutcome:
     )
 
 
-def _lead_note(names: list[str]) -> str:
+def _lead_note(names: list[str], notes: list[str] | None = None) -> str:
     if not names:
         return "No supported organization name."
     extra = ""
     if len(names) > 1:
         extra = "; also named: " + ", ".join(names[1:3])
-    return f"Supported organization: {names[0]}{extra}"[:300]
+    text = f"Supported organization: {names[0]}{extra}"
+    if notes:
+        text = f"{text}. {notes[0]}"
+    return text[:300]
 
 
 def _batch_text(results: list[SearchResult]) -> str:
@@ -1316,6 +1470,7 @@ def _score_input(
             registrable_domain=company.domain or "",
             content_hash=page.content_hash,
             retrieved_at_present=True,
+            content_quality=page.content_quality,
         )
         for page in company.pages
     ]
@@ -1379,6 +1534,7 @@ def _page_evidence(company: _Company, page: _Page, run_id: UUID, freshness: str)
         http_status=page.http_status,
         provider=page.provider,
         byte_length=len(page.excerpt.encode()),
+        content_quality=_stored_content_quality(page.content_quality),
     )
 
 
@@ -1493,6 +1649,51 @@ def _persisted_count(companies: list[_Company]) -> int:
     return sum(1 for company in companies if company.company_id is not None)
 
 
+def fetch_attempt_limit(
+    *,
+    high_priority: bool,
+    remaining_fetches: int,
+    another_iteration: bool,
+    policy_attempts: int,
+) -> int:
+    """Return how many attempts this page may start, or zero to defer it.
+
+    When another useful search iteration remains and more than one fetch unit
+    is left, one unit stays reserved. A lower-priority page does not start a
+    retry in that case. The count never exceeds the units this page can spend.
+    A started attempt is not refunded by this function.
+    """
+    if remaining_fetches <= 0 or policy_attempts <= 0:
+        return 0
+    reserve = 1 if another_iteration and remaining_fetches > 1 else 0
+    spendable = remaining_fetches - reserve
+    if spendable <= 0:
+        return 0
+    if not high_priority and another_iteration:
+        return 1
+    return min(policy_attempts, spendable)
+
+
+def _fetch_units_remaining(run: ProviderRun) -> int:
+    limit = run.budget.limits.operation_limit("fetch")
+    used = run.budget.attempted["fetch"] + run.budget.reserved["fetch"]
+    return max(0, limit - used)
+
+
+def _fetch_priority(company: _Company, classes: dict[str, str]) -> int:
+    if any(classes.get(url) == "potential_buyer_website" for url in company.urls):
+        return 2
+    return 1
+
+
+def _stored_content_quality(
+    value: str,
+) -> Literal["substantive", "boilerplate", "insufficient", "unassessed"]:
+    if value in {"substantive", "boilerplate", "insufficient", "unassessed"}:
+        return value  # type: ignore[return-value]
+    return "unassessed"
+
+
 def _status(
     reason: str, persisted: int, errors: int = 0
 ) -> Literal[
@@ -1557,6 +1758,7 @@ def _finish_interrupted(
     cancelled: bool,
 ) -> None:
     """Settle a run that is still nonterminal in the database."""
+    runnable = False
     with sessions.transaction() as store:
         current = store.get_run(workflow.run_id)
         if current is None or current.status in {
@@ -1569,16 +1771,22 @@ def _finish_interrupted(
                 workflow.status = current.status
                 workflow.stop_reason = current.stop_reason or workflow.stop_reason
             return
-        workflow.stop_reason = (
-            "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
-        )
-        workflow.status = "cancelled" if cancelled else "failed"
+        runnable = True
+    if not runnable:
+        return
+    workflow.stop_reason = "cancelled" if cancelled else workflow.stop_reason or "provider_failure"
+    workflow.status = "cancelled" if cancelled else "failed"
+    usage = dict(run.budget.attempted)
+    if cancelled:
+        workflow._persist_unprocessed()
+        usage = workflow._usage_snapshot()
+    with sessions.transaction() as store:
         store.finish_run(
             workflow.run_id,
             status="cancelled" if cancelled else "failed",
             stop_reason=workflow.stop_reason,
             error_code="cancelled" if cancelled else "workflow_error",
-            usage=dict(run.budget.attempted),
+            usage=usage,
         )
 
 

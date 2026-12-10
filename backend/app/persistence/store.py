@@ -208,6 +208,10 @@ class ResearchStore:
                 "component_scores": dict(row.component_scores),
                 "explanation": row.explanation,
                 "product_relevance_summary": row.product_relevance_summary,
+                "identity_status": row.identity_status,
+                "processing_status": row.processing_status,
+                "content_quality": row.content_quality,
+                "extraction_outcome": row.extraction_outcome,
             }
         )
 
@@ -383,6 +387,9 @@ class ResearchStore:
                     "explanation": row.explanation,
                     "product_relevance_summary": row.product_relevance_summary,
                     "identity_status": row.identity_status,
+                    "processing_status": row.processing_status,
+                    "content_quality": row.content_quality,
+                    "extraction_outcome": row.extraction_outcome,
                 }
             )
             for row in rows
@@ -405,6 +412,15 @@ class ResearchStore:
             .order_by(SearchQueryRow.iteration, SearchQueryRow.id)
         )
         return [(row.iteration, row.query_text, row.intent, row.rationale) for row in rows]
+
+    def list_checkpoints(self, run_id: UUID) -> list[tuple[str, int, dict[str, str]]]:
+        """Return node name, sequence, and the short state stored for each checkpoint."""
+        rows = self._session.scalars(
+            select(CheckpointRow)
+            .where(CheckpointRow.run_id == run_id)
+            .order_by(CheckpointRow.sequence)
+        )
+        return [(row.node_name, row.sequence, dict(row.state)) for row in rows]
 
     def add_checkpoint(
         self,
@@ -613,7 +629,12 @@ class ResearchStore:
             select(func.count()).select_from(SearchQueryRow).where(SearchQueryRow.run_id == run_id)
         )
         researched = self._session.scalar(
-            select(func.count()).select_from(RunCompanyRow).where(RunCompanyRow.run_id == run_id)
+            select(func.count())
+            .select_from(RunCompanyRow)
+            .where(
+                RunCompanyRow.run_id == run_id,
+                RunCompanyRow.qualification != "unprocessed",
+            )
         )
         qualified = self._session.scalar(
             select(func.count())
@@ -777,6 +798,7 @@ def _evidence_record(row: EvidenceRow) -> EvidenceRecord:
             "http_status": row.http_status,
             "provider": row.provider,
             "byte_length": row.byte_length,
+            "content_quality": row.content_quality,
         }
     )
 

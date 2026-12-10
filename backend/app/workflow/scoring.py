@@ -35,6 +35,7 @@ class ScoreEvidence:
     registrable_domain: str
     content_hash: str | None
     retrieved_at_present: bool
+    content_quality: str = "substantive"
 
 
 @dataclass(frozen=True)
@@ -257,6 +258,7 @@ def _evidence_points(facts: CompanyScoreInput, maximum: int) -> int:
         item.source_type == "page_extract"
         and item.content_hash
         and item.registrable_domain == facts.company_domain
+        and item.content_quality == "substantive"
         for item in facts.evidence
     ):
         points += _scale(4, _EVIDENCE_BASE, maximum)

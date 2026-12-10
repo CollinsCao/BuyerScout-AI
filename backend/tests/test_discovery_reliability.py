@@ -26,13 +26,15 @@ from app.providers.contracts import FetchRequest, FetchResponse, SearchResponse
 from app.providers.errors import ProviderError
 from app.providers.llm import FakeLlmProvider
 from app.providers.registry import build_providers
+from app.workflow.content import assess_content
 from app.workflow.extraction import CompanyExtraction
 from app.workflow.fetch_diagnostics import diagnose_fetch_failure
-from app.workflow.research import run_research
+from app.workflow.research import fetch_attempt_limit, run_research
 from app.workflow.sources import (
     accept_organization_names,
     classify_source,
     extract_leads,
+    name_normalization_notes,
     supported_organization_names,
 )
 
@@ -151,7 +153,9 @@ async def test_query_plan_is_diverse_and_stays_inside_the_pack() -> None:
     intents = [query.intent for query in result.search_plan.queries]
     texts = [query.text.casefold() for query in result.search_plan.queries]
 
-    assert intents[0] == "official_company"
+    assert intents[0] == "wholesale_catalog"
+    assert "official_company" in intents
+    assert "distributor_listing" in intents
     assert "wholesale_catalog" in intents
     assert "dealer_network" in intents
     assert "private_label" in intents
@@ -240,7 +244,7 @@ async def test_second_search_finds_a_distributor_after_a_market_report() -> None
                     1,
                 )
             ],
-            "company": [
+            "wholesale product catalog": [
                 _result(
                     "https://reports.example/analysis",
                     "Household dishwasher imports",
@@ -256,7 +260,7 @@ async def test_second_search_finds_a_distributor_after_a_market_report() -> None
         BudgetLimits(target_qualified=1, max_iterations=2, max_search_queries=2),
     )
 
-    assert "company" in search.calls[0].query.casefold()
+    assert "wholesale product catalog" in search.calls[0].query.casefold()
     assert "dealer" in search.calls[1].query.casefold()
     assert outcome.iteration_feedback[0]["observation"] == "contextual_only"  # type: ignore[attr-defined]
     assert outcome.qualified  # type: ignore[attr-defined]
@@ -269,7 +273,7 @@ async def test_second_search_finds_a_distributor_after_a_market_report() -> None
 async def test_a_named_directory_lead_resolves_inside_the_search_budget() -> None:
     search = RoutingSearch(
         {
-            "company": [
+            "wholesale product catalog": [
                 _result(
                     "https://directory.example/list",
                     "Supplier directory",
@@ -547,7 +551,18 @@ async def test_stage_three_trade_pages_do_not_become_buyers() -> None:
     for checkpoint in store.checkpoints:
         state = checkpoint["state"]
         assert isinstance(state, dict)
-        assert set(state) <= {"iteration", "queries", "companies", "discoveries"}
+        assert set(state) <= {
+            "iteration",
+            "queries",
+            "companies",
+            "discoveries",
+            "search_remaining",
+            "fetch_remaining",
+            "llm_remaining",
+            "feedback",
+            "feedback_observation",
+            "unprocessed",
+        }
         assert checkpoint["run_id"] == outcome.run_id  # type: ignore[attr-defined]
         rendered = " ".join(str(value) for value in state.values())
         assert "http" not in rendered
@@ -642,18 +657,21 @@ async def test_iteration_feedback_changes_the_second_query() -> None:
     limits = smoke_limits()
     found = limits.model_copy(update={"target_qualified": 1})
     contextual = await _feedback_case(
-        {"company": [_report()], "dealer": [_buyer_result()]},
+        {"wholesale product catalog": [_report()], "dealer": [_buyer_result()]},
         {"https://harbor.example/catalog": QUALIFIED_PAGE},
         found,
     )
     directories = await _feedback_case(
-        {"company": [_directory(named=False)], "wholesale": [_buyer_result()]},
+        {
+            "wholesale product catalog": [_directory(named=False)],
+            "distributor product listing": [_buyer_result()],
+        },
         {},
         limits,
     )
     failed = await _feedback_case(
         {
-            "company": [
+            "wholesale product catalog": [
                 _buyer_result(),
                 _result(
                     "https://harbor.example/about",
@@ -674,20 +692,20 @@ async def test_iteration_feedback_changes_the_second_query() -> None:
         limits,
     )
     weak = await _feedback_case(
-        {"company": [_buyer_result()], "purchasing": [_report()]},
+        {"wholesale product catalog": [_buyer_result()], "purchasing": [_report()]},
         {"https://harbor.example/catalog": MISSING_US_PAGE},
         limits,
     )
     named = await _feedback_case(
         {
-            "company": [_directory(named=True)],
+            "wholesale product catalog": [_directory(named=True)],
             "official website": [_buyer_result()],
         },
         {"https://harbor.example/catalog": QUALIFIED_PAGE},
         found,
     )
 
-    assert contextual["first_intent"] == "official_company"
+    assert contextual["first_intent"] == "wholesale_catalog"
     assert contextual["observation"] == "contextual_only"
     assert contextual["second_intent"] == "dealer_network"
     assert "market reports" in contextual["reason"]
@@ -698,7 +716,7 @@ async def test_iteration_feedback_changes_the_second_query() -> None:
     assert contextual["final_llm"] <= limits.max_llm_calls
 
     assert directories["observation"] == "discovery_directories"
-    assert directories["second_intent"] == "wholesale_catalog"
+    assert directories["second_intent"] == "distributor_listing"
     assert "discovery directories" in directories["reason"]
     assert directories["search_remaining"] == "1"
     assert directories["final_search"] == 2
@@ -783,7 +801,11 @@ async def _feedback_case(
         item for item in outcome.iteration_feedback if item["observation"] != "candidates_or_mixed"
     )
     return {
-        "first_intent": "official_company" if "company" in search.calls[0].query.casefold() else "",
+        "first_intent": (
+            "wholesale_catalog"
+            if "wholesale product catalog" in search.calls[0].query.casefold()
+            else ""
+        ),
         "second_intent": feedback["next_intent"],
         "observation": feedback["observation"],
         "reason": feedback["reason"],
@@ -797,3 +819,325 @@ async def _feedback_case(
         "domains": [company.domain for company in outcome.companies],
         "queries": [call.query for call in search.calls],
     }
+
+
+def test_market_forecast_is_not_promoted_to_a_buyer() -> None:
+    kind, reason = classify_source(
+        "Residential dishwasher market outlook",
+        "Market size and forecast through 2030. Industry statistics for the category.",
+    )
+
+    assert kind == "contextual_source"
+    assert "forecast" in reason or "statistics" in reason
+
+
+@pytest.mark.asyncio
+async def test_a_market_forecast_page_is_not_a_company_candidate() -> None:
+    outcome, store = await _execute(
+        ScriptedSearch(
+            [
+                [
+                    _result(
+                        "https://reports.example/forecast",
+                        "Dishwasher market outlook",
+                        "Market size and forecast through 2030.",
+                        1,
+                    )
+                ]
+            ]
+        ),
+        ScriptedFetch({}),
+        BudgetLimits(max_iterations=1, max_search_queries=1),
+    )
+
+    assert outcome.companies == []  # type: ignore[attr-defined]
+    assert store.discoveries
+    assert store.discoveries[0]["source_class"] == "contextual_source"
+    assert not store.run_companies
+
+
+@pytest.mark.asyncio
+async def test_a_listicle_does_not_take_fetch_priority_from_a_distributor() -> None:
+    listicle = "https://roundup.example/seven"
+    catalog = "https://harbor.example/catalog"
+    fetch = ScriptedFetch({catalog: QUALIFIED_PAGE})
+    _outcome, store = await _execute(
+        ScriptedSearch(
+            [
+                [
+                    _result(
+                        listicle,
+                        "The 7 American Made Dishwashers (Revealed)",
+                        "A product roundup of our picks.",
+                        1,
+                    ),
+                    _result(
+                        catalog,
+                        "Harbor catalog",
+                        "Our catalog of residential dishwashers.",
+                        2,
+                    ),
+                ]
+            ]
+        ),
+        fetch,
+        BudgetLimits(max_iterations=1, max_search_queries=1, max_discovered_companies=2),
+    )
+
+    assert fetch.calls == [catalog]
+    assert any(row.get("source_url") == listicle for row in store.discoveries)
+
+
+def test_directory_text_separates_fused_names_from_product_categories() -> None:
+    original = (
+        "1\nAAlmo Corporation\nMMetro Appliances And More\n"
+        "Major Appliances\nLuxury Appliances\nSupplier directory"
+    )
+    names = supported_organization_names("Appliance directory", original)
+    notes = name_normalization_notes("Appliance directory", original)
+
+    assert names == ["Almo Corporation", "Metro Appliances"]
+    assert any("AAlmo Corporation" in note and "Almo Corporation" in note for note in notes)
+    assert "Major Appliances" not in names
+    assert "Luxury Appliances" not in names
+    assert "AAlmo Corporation" in original
+    assert "MMetro Appliances And More" in original
+
+
+def test_fetch_attempt_limit_reserves_a_unit_and_skips_low_priority_retries() -> None:
+    assert (
+        fetch_attempt_limit(
+            high_priority=False,
+            remaining_fetches=3,
+            another_iteration=True,
+            policy_attempts=2,
+        )
+        == 1
+    )
+    assert (
+        fetch_attempt_limit(
+            high_priority=True,
+            remaining_fetches=3,
+            another_iteration=True,
+            policy_attempts=2,
+        )
+        == 2
+    )
+    assert (
+        fetch_attempt_limit(
+            high_priority=True,
+            remaining_fetches=2,
+            another_iteration=True,
+            policy_attempts=2,
+        )
+        == 1
+    )
+    assert (
+        fetch_attempt_limit(
+            high_priority=False,
+            remaining_fetches=0,
+            another_iteration=False,
+            policy_attempts=2,
+        )
+        == 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_first_iteration_timeout_leaves_a_fetch_for_the_next_iteration() -> None:
+    unknown = "https://listing.example/notes"
+    catalog = "https://harbor.example/catalog"
+    search = RoutingSearch(
+        {
+            "wholesale product catalog": [
+                _result(unknown, "Dishwasher notes", "A short listing without a catalog.", 1)
+            ],
+            "supplier": [_buyer_result()],
+        }
+    )
+    fetch = SelectiveFetch(
+        {catalog: QUALIFIED_PAGE},
+        {unknown: ProviderError("timed out", code="provider_timeout", retryable=True)},
+    )
+    limits = BudgetLimits(
+        max_iterations=2,
+        max_search_queries=2,
+        max_discovered_companies=3,
+        max_pages_per_company=1,
+        target_qualified=1,
+    )
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    registry = build_providers(
+        Settings(),
+        search=search,  # type: ignore[arg-type]
+        fetch=fetch,  # type: ignore[arg-type]
+        limits=limits,
+        request_policy=smoke_policy(),
+    )
+    outcome = await run_research(
+        product=_product(),
+        pack=pack,
+        run=registry.open_run("retry-reserve", limits=limits),
+        sessions=MemoryStore(),  # type: ignore[arg-type]
+        now=NOW,
+    )
+
+    assert fetch.calls.count(unknown) == 1
+    assert catalog in fetch.calls
+    assert outcome.stop_reason == "target_met"
+
+
+@pytest.mark.asyncio
+async def test_cookie_page_does_not_call_company_extraction() -> None:
+    llm = FakeLlmProvider()
+    url = "https://cookies.example/home"
+    limits = BudgetLimits(max_iterations=1, max_search_queries=1, max_discovered_companies=1)
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    registry = build_providers(
+        Settings(),
+        search=ScriptedSearch(
+            [
+                [
+                    _result(
+                        url,
+                        "Cookie example",
+                        "Our catalog is mentioned only as a heading.",
+                        1,
+                    )
+                ]
+            ]
+        ),  # type: ignore[arg-type]
+        fetch=ScriptedFetch(
+            {
+                url: "We collect cookies to remember this browser.\nHome\nAbout\nProducts\nContact",
+            }
+        ),  # type: ignore[arg-type]
+        llm=llm,
+        limits=limits,
+        request_policy=smoke_policy(),
+    )
+    store = MemoryStore()
+    await run_research(
+        product=_product(),
+        pack=pack,
+        run=registry.open_run("cookie-page", limits=limits),
+        sessions=store,  # type: ignore[arg-type]
+        now=NOW,
+    )
+
+    assert assess_content(store.evidence[0].excerpt) == "boilerplate"
+    assert not any(call.task == "extract_company" for call in llm.calls)
+    assert store.run_companies[0].extraction_outcome == "skipped_unusable"
+    assert store.run_companies[0].content_quality == "boilerplate"
+    assert store.run_companies[0].component_scores["evidence_quality"] == 0
+
+
+@pytest.mark.asyncio
+async def test_substantive_product_page_produces_supported_claims() -> None:
+    llm = FakeLlmProvider()
+    url = "https://harbor.example/catalog"
+    limits = BudgetLimits(
+        max_iterations=1,
+        max_search_queries=1,
+        max_discovered_companies=1,
+        target_qualified=1,
+    )
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    registry = build_providers(
+        Settings(),
+        search=ScriptedSearch([[_buyer_result()]]),  # type: ignore[arg-type]
+        fetch=ScriptedFetch({url: QUALIFIED_PAGE}),  # type: ignore[arg-type]
+        llm=llm,
+        limits=limits,
+        request_policy=smoke_policy(),
+    )
+    store = MemoryStore()
+    outcome = await run_research(
+        product=_product(),
+        pack=pack,
+        run=registry.open_run("substantive-page", limits=limits),
+        sessions=store,  # type: ignore[arg-type]
+        now=NOW,
+    )
+
+    assert any(call.task == "extract_company" for call in llm.calls)
+    assert any(claim.status == "verified" for claim in store.claims)
+    assert store.run_companies[0].content_quality == "substantive"
+    assert store.run_companies[0].extraction_outcome == "validated"
+    assert outcome.qualified  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_budget_exhaustion_persists_an_unprocessed_candidate() -> None:
+    first = "https://listing.example/page"
+    second = "https://notes.example/page"
+    limits = BudgetLimits(
+        max_iterations=1,
+        max_search_queries=1,
+        max_discovered_companies=2,
+        max_pages_per_company=1,
+        max_results_per_query=2,
+    )
+    fetch = SelectiveFetch(
+        {},
+        {first: ProviderError("timed out", code="provider_timeout", retryable=True)},
+    )
+    pack = load_industry_pack(default_industry_pack_dir() / "home_appliances.yaml")
+    registry = build_providers(
+        Settings(),
+        search=ScriptedSearch(
+            [
+                [
+                    _result(first, "First listing", "A short listing without a catalog.", 1),
+                    _result(
+                        second,
+                        "Second listing",
+                        "Another short listing without a catalog.",
+                        2,
+                    ),
+                ]
+            ]
+        ),  # type: ignore[arg-type]
+        fetch=fetch,  # type: ignore[arg-type]
+        limits=limits,
+        request_policy=smoke_policy(),
+    )
+    store = MemoryStore()
+    outcome = await run_research(
+        product=_product(),
+        pack=pack,
+        run=registry.open_run("budget-partial", limits=limits),
+        sessions=store,  # type: ignore[arg-type]
+        now=NOW,
+    )
+    unprocessed = [row for row in store.run_companies if row.qualification == "unprocessed"]
+    scored = [row for row in store.run_companies if row.qualification != "unprocessed"]
+    stored = store.get_run(outcome.run_id)
+
+    assert outcome.stop_reason == "budget_exhausted"
+    assert fetch.calls == [first, first]
+    assert len(scored) == 1
+    assert scored[0].score_earned == 0
+    assert len(unprocessed) == 1
+    assert unprocessed[0].score_earned is None
+    assert unprocessed[0].score_applicable is None
+    assert unprocessed[0].processing_status == "unprocessed"
+    assert not any(item.company_id == unprocessed[0].company_id for item in store.evidence)
+    assert stored is not None
+    assert stored.usage["unprocessed_companies"] == 1
+    assert stored.usage["companies_researched"] == 1
+    assert stored.usage["companies_discovered"] == 2
+
+
+def test_content_migration_does_not_rewrite_historical_scores() -> None:
+    source = (
+        __import__("pathlib").Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "20261209_0006_content_and_unprocessed.py"
+    ).read_text(encoding="utf-8")
+    upgrade = source.split("def downgrade", 1)[0]
+
+    assert "UPDATE" not in upgrade
+    assert "1f9d3eef" not in source
+    assert "aa07d3f6" not in source

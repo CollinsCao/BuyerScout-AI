@@ -38,7 +38,7 @@ ClaimType = Literal[
 ]
 ClaimStatus = Literal["verified", "inferred", "unverified", "contradicted"]
 RoleStatus = Literal["verified", "inferred"]
-Qualification = Literal["qualified", "unqualified", "rejected"]
+Qualification = Literal["qualified", "unqualified", "rejected", "unprocessed"]
 SignalType = Literal[
     "procurement_opportunity",
     "request_for_proposal",
@@ -171,6 +171,9 @@ class NewEvidence(BaseModel):
     http_status: int | None = Field(default=None, ge=100, le=599)
     provider: str = Field(min_length=1, max_length=80)
     byte_length: int | None = Field(default=None, ge=0)
+    content_quality: Literal["substantive", "boilerplate", "insufficient", "unassessed"] = (
+        "unassessed"
+    )
 
     @field_validator("url")
     @classmethod
@@ -265,12 +268,15 @@ class NewRunCompany(BaseModel):
     run_id: UUID
     company_id: UUID
     qualification: Qualification
-    score_earned: int = Field(ge=0)
-    score_applicable: int = Field(ge=0)
+    score_earned: int | None = None
+    score_applicable: int | None = None
     component_scores: dict[str, int] = Field(default_factory=dict)
     explanation: str = Field(default="", max_length=4000)
     product_relevance_summary: str = Field(default="", max_length=2000)
     identity_status: Literal["provisional", "confirmed", "legacy_unknown"] = "provisional"
+    processing_status: Literal["scored", "unprocessed"] = "scored"
+    content_quality: str | None = Field(default=None, max_length=32)
+    extraction_outcome: str | None = Field(default=None, max_length=80)
 
     @field_validator("component_scores")
     @classmethod
@@ -283,6 +289,24 @@ class NewRunCompany(BaseModel):
 
     @model_validator(mode="after")
     def earned_points_fit_the_applicable_maximum(self) -> NewRunCompany:
+        if self.processing_status == "unprocessed":
+            if (
+                self.qualification != "unprocessed"
+                or self.score_earned is not None
+                or self.score_applicable is not None
+            ):
+                message = "an unprocessed company has no score"
+                raise ValueError(message)
+            return self
+        if self.qualification == "unprocessed":
+            message = "a scored company cannot be unprocessed"
+            raise ValueError(message)
+        if self.score_earned is None or self.score_applicable is None:
+            message = "a scored company needs both score fields"
+            raise ValueError(message)
+        if self.score_earned < 0 or self.score_applicable < 0:
+            message = "scores cannot be negative"
+            raise ValueError(message)
         if self.score_earned > self.score_applicable:
             message = "earned points cannot exceed the applicable maximum"
             raise ValueError(message)

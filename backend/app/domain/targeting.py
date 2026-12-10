@@ -46,12 +46,15 @@ _SYSTEM_PROMPT = (
 )
 _PROMPT_VERSION = "phase2-v1"
 _INTENT_ORDER = (
-    "official_company",
     "wholesale_catalog",
+    "distributor_listing",
     "dealer_network",
-    "private_label",
+    "wholesale_account",
     "supplier_partnership",
+    "private_label",
+    "distribution_operations",
     "purchasing_organization",
+    "official_company",
     "role_search",
     "lead_resolution",
     "competitor_research",

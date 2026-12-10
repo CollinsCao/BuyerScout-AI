@@ -190,6 +190,7 @@ class ResearchRunStatus(BaseModel):
     progress: ResearchProgress
     queries: list[QueryView] = Field(default_factory=list)
     discovery_records: list[DiscoveryView] = Field(default_factory=list)
+    checkpoints: list[CheckpointView] = Field(default_factory=list)
 
 
 class ResearchRunList(BaseModel):
@@ -227,6 +228,16 @@ class DiscoveryView(BaseModel):
     note: str
 
 
+class CheckpointView(BaseModel):
+    """One short workflow checkpoint. It does not contain page bodies or secrets."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    node_name: str
+    sequence: int
+    state: dict[str, str]
+
+
 class FetchFailureView(BaseModel):
     """A sanitized page-retrieval failure."""
 
@@ -251,6 +262,7 @@ class EvidenceView(BaseModel):
     source_type: str
     excerpt: str
     retrieved_at: datetime
+    content_quality: str = "unassessed"
 
 
 class SignalView(BaseModel):
@@ -286,8 +298,8 @@ class CompanyResult(BaseModel):
     geographies: list[str]
     buyer_roles: list[str]
     qualification: str
-    score_earned: int
-    score_applicable: int
+    score_earned: int | None
+    score_applicable: int | None
     normalized_score: str
     score_breakdown: dict[str, int]
     qualification_reasons: list[str]
@@ -298,6 +310,9 @@ class CompanyResult(BaseModel):
     fixture_notice: str
     identity_status: str = "provisional"
     fetch_failures: list[FetchFailureView] = Field(default_factory=list)
+    processing_status: str = "scored"
+    content_quality: str | None = None
+    extraction_outcome: str | None = None
 
 
 class CompanyPage(BaseModel):
@@ -559,8 +574,8 @@ class _Loaded:
     domain: str | None
     roles: list[str]
     qualification: str
-    earned: int
-    applicable: int
+    earned: int | None
+    applicable: int | None
     components: dict[str, int]
     explanation: str
     us_presence: str | None
@@ -570,6 +585,9 @@ class _Loaded:
     claims: list[ClaimView]
     identity_status: str = "provisional"
     fetch_failures: list[FetchFailureView] = field(default_factory=list)
+    processing_status: str = "scored"
+    content_quality: str | None = None
+    extraction_outcome: str | None = None
 
 
 async def _execute(
@@ -839,6 +857,7 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
         "discovery_records",
         "fetch_failures",
         "provisional_companies",
+        "unprocessed_companies",
     )
     provider = {key: usage[key] for key in tracked if key in usage}
     for key in ("search", "fetch", "procurement", "llm"):
@@ -882,6 +901,10 @@ def _status(store: ResearchStore, run: ResearchRunRecord, notice: str) -> Resear
             )
             for row in store.list_discovery_records(run.id)
         ],
+        checkpoints=[
+            CheckpointView(node_name=name, sequence=sequence, state=state)
+            for name, sequence, state in store.list_checkpoints(run.id)
+        ],
     )
 
 
@@ -898,6 +921,7 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
                 source_type=row.source_type,
                 excerpt=row.excerpt,
                 retrieved_at=row.retrieved_at,
+                content_quality=row.content_quality,
             )
             for row in store.list_evidence(run_id=run_id, company_id=item.company_id)
         ]
@@ -931,6 +955,9 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
                 signals=signals,
                 claims=claims,
                 identity_status=item.identity_status,
+                processing_status=item.processing_status,
+                content_quality=item.content_quality,
+                extraction_outcome=item.extraction_outcome,
                 fetch_failures=[
                     FetchFailureView(
                         url=attempt.url,
@@ -947,15 +974,16 @@ def _ranked(store: ResearchStore, run_id: UUID) -> list[_Loaded]:
             )
         )
     qualified = [item for item in loaded if item.qualification == "qualified"]
-    others = [item for item in loaded if item.qualification != "qualified"]
-    return _order(qualified) + _order(others)
+    unprocessed = [item for item in loaded if item.qualification == "unprocessed"]
+    others = [item for item in loaded if item.qualification not in {"qualified", "unprocessed"}]
+    return _order(qualified) + _order(others) + unprocessed
 
 
 def _order(items: list[_Loaded]) -> list[_Loaded]:
     return rank_companies(
         items,
-        earned=lambda item: item.earned,
-        applicable=lambda item: item.applicable,
+        earned=lambda item: 0 if item.earned is None else item.earned,
+        applicable=lambda item: 0 if item.applicable is None else item.applicable,
         domain=lambda item: item.domain,
         company_id=lambda item: str(item.company_id),
     )
@@ -982,6 +1010,9 @@ def _company_from_loaded(item: _Loaded, mode: str) -> CompanyResult:
         fixture_notice=_notice_for(mode),
         identity_status=item.identity_status,
         fetch_failures=item.fetch_failures,
+        processing_status=item.processing_status,
+        content_quality=item.content_quality,
+        extraction_outcome=item.extraction_outcome,
     )
 
 
@@ -995,20 +1026,21 @@ def _csv_row(item: _Loaded, run_id: UUID, mode: str) -> CsvCompany:
     ]
     direct = [signal.summary for signal in item.signals if signal.directness == "direct"]
     top = direct[0] if direct else (item.signals[0].summary if item.signals else "")
+    blank = item.qualification == "unprocessed"
     return CsvCompany(
         company_name=item.name,
         primary_domain=item.domain or "",
         qualification=item.qualification,
-        score=_normalized(item.earned, item.applicable),
+        score="" if blank else _normalized(item.earned, item.applicable),
         roles="; ".join(item.roles),
         us_presence=item.us_presence or "",
         geography="; ".join(item.geographies),
-        product_relevance=str(components.get("product_relevance", 0)),
-        buyer_role_score=str(components.get("buyer_role_compatibility", 0)),
-        geographic_score=str(components.get("geographic_relevance", 0)),
-        commercial_fit_score="" if commercial is None else str(commercial),
-        signal_score=str(components.get("buying_signal_strength", 0)),
-        evidence_score=str(components.get("evidence_quality", 0)),
+        product_relevance="" if blank else str(components.get("product_relevance", 0)),
+        buyer_role_score="" if blank else str(components.get("buyer_role_compatibility", 0)),
+        geographic_score="" if blank else str(components.get("geographic_relevance", 0)),
+        commercial_fit_score="" if commercial is None or blank else str(commercial),
+        signal_score="" if blank else str(components.get("buying_signal_strength", 0)),
+        evidence_score="" if blank else str(components.get("evidence_quality", 0)),
         top_signal=top,
         evidence_urls=" | ".join(urls),
         run_id=str(run_id),
@@ -1033,7 +1065,9 @@ def _reasons(explanation: str, qualification: str) -> list[str]:
     return [explanation]
 
 
-def _normalized(earned: int, applicable: int) -> str:
+def _normalized(earned: int | None, applicable: int | None) -> str:
+    if earned is None or applicable is None:
+        return "Not scored"
     if applicable <= 0:
         return "0.0"
     scaled = (Decimal(earned) * Decimal(100) / Decimal(applicable)).quantize(

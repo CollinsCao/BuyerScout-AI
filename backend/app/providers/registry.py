@@ -227,8 +227,12 @@ class ProviderRun:
     def request_policy(self) -> RequestPolicy:
         return self._registry.request_policy
 
-    async def fetch(self, url: str) -> FetchResponse:
-        """Validate every hop, pin it, then fetch. A blocked URL is not fetched."""
+    async def fetch(self, url: str, *, attempt_limit: int | None = None) -> FetchResponse:
+        """Validate every hop, pin it, then fetch. A blocked URL is not fetched.
+
+        `attempt_limit` caps retries for this page. It cannot exceed the policy
+        and does not refund a started attempt or a redirect hop.
+        """
         hops: list[RedirectHop] = []
         current = url
         policy = self._registry.request_policy
@@ -252,7 +256,13 @@ class ProviderRun:
                 )
 
             try:
-                response = await self._run("fetch", self._registry.fetch_label, target.host, invoke)
+                response = await self._run(
+                    "fetch",
+                    self._registry.fetch_label,
+                    target.host,
+                    invoke,
+                    attempt_limit=attempt_limit,
+                )
             except ProviderError as exc:
                 fallback = self._registry.fallback_fetch
                 if fallback is None or not _fallback_allowed(exc):
@@ -328,6 +338,8 @@ class ProviderRun:
         provider: str,
         host: str | None,
         invoke: Callable[[int], Awaitable[T]],
+        *,
+        attempt_limit: int | None = None,
     ) -> T:
         started = self._registry.clock.monotonic()
         attempt_number = 0
@@ -347,6 +359,7 @@ class ProviderRun:
                 sleep=self._registry.sleep,
                 jitter=self._registry.jitter,
                 deadline=self.deadline,
+                attempt_limit=attempt_limit,
             )
         except ProviderError as exc:
             if attempt_number:
