@@ -39,7 +39,9 @@ _CONTENT = (
     "content_quality IS NULL OR content_quality IN "
     "('substantive', 'boilerplate', 'insufficient', 'unassessed')"
 )
-_EVIDENCE_CONTENT = "content_quality IN ('substantive', 'boilerplate', 'insufficient', 'unassessed')"
+_EVIDENCE_CONTENT = (
+    "content_quality IN ('substantive', 'boilerplate', 'insufficient', 'unassessed')"
+)
 
 
 def upgrade() -> None:
