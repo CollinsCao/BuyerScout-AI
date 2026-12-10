@@ -162,7 +162,13 @@ function RunPage() {
   }
 
   const qualified = companies.filter((company) => company.qualification === "qualified");
-  const held = companies.filter((company) => company.qualification !== "qualified");
+  const unprocessed = companies.filter(
+    (company) =>
+      company.qualification === "unprocessed" || company.processing_status === "unprocessed",
+  );
+  const held = companies.filter(
+    (company) => company.qualification !== "qualified" && !unprocessed.includes(company),
+  );
   const progress = run?.progress;
   const researched = progress?.companies_researched ?? 0;
   const qualifiedTotal = progress?.qualified_companies ?? 0;
@@ -194,7 +200,11 @@ function RunPage() {
             ) : null}
           </div>
         </div>
-        <FixtureNotice text={run?.fixture_notice} />
+        {run ? (
+          <FixtureNotice text={run.fixture_notice} />
+        ) : (
+          <p className="text-sm text-[#5c6b78]">Loading the research run.</p>
+        )}
         {error ? (
           <p className="rounded-md border border-[#e7c1c1] bg-[#fdf6f6] px-4 py-3 text-sm text-[#8d2b2b]">
             {error}
@@ -311,6 +321,43 @@ function RunPage() {
             <CompanyTable runId={runId} companies={held} showReasons />
           )}
         </section>
+        {unprocessed.length > 0 ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Discovered, not scored</h2>
+              <p className="text-sm text-[#5c6b78]">
+                These candidates were found before the run stopped. They have no score and no fabricated evidence.
+              </p>
+            </div>
+            <CompanyTable runId={runId} companies={unprocessed} showReasons />
+          </section>
+        ) : null}
+        {(run?.checkpoints ?? []).some((item) => item.state.feedback_observation) ? (
+          <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
+            <div className="border-b border-[#e1e7ed] px-4 py-4">
+              <h2 className="font-medium">Iteration notes</h2>
+              <p className="text-sm text-[#5c6b78]">
+                Search feedback and remaining budgets. Provider payloads are not stored here.
+              </p>
+            </div>
+            <ul className="divide-y divide-[#eef2f5]">
+              {run?.checkpoints
+                ?.filter((item) => item.state.feedback_observation)
+                .map((item) => (
+                  <li key={item.sequence} className="px-4 py-3 text-sm">
+                    <p className="font-medium">
+                      {item.state.feedback_observation}
+                      {item.state.feedback ? ` · next ${item.state.feedback}` : ""}
+                    </p>
+                    <p className="text-[#5c6b78]">
+                      Search remaining {item.state.search_remaining ?? "0"}, fetch remaining{" "}
+                      {item.state.fetch_remaining ?? "0"}, llm remaining {item.state.llm_remaining ?? "0"}
+                    </p>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ) : null}
         <section className="overflow-hidden rounded-lg border border-[#d7dee6] bg-white">
           <div className="border-b border-[#e1e7ed] px-4 py-4">
             <h2 className="font-medium">Discovery sources</h2>

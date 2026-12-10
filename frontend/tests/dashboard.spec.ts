@@ -492,3 +492,44 @@ function companyRecord(index: number, qualification: "qualified" | "unqualified"
     fixture_notice: "provider_mode is fake. Companies in this response are not real buyers.",
   };
 }
+
+test("a loading live run does not show the offline fixture notice", async ({ page }) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const live = {
+    ...researchRun(RUN_A, "completed_partial", 0, 0),
+    provider_mode: "live" as const,
+    fixture_notice:
+      "provider_mode is live. Companies and evidence in this run came from provider results. An empty qualified shortlist is a valid result.",
+  };
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}`,
+    async (route) => {
+      await gate;
+      await fulfillJson(route, 200, live);
+    },
+  );
+  await page.route(
+    (url) => url.pathname === `/api/v1/research-runs/${RUN_A}/companies`,
+    async (route) => {
+      await fulfillJson(route, 200, { companies: [], limit: 50, offset: 0 });
+    },
+  );
+
+  await page.goto(`/runs/${RUN_A}`);
+  await expect(page.getByText("Loading the research run.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Offline demonstration. Companies on this screen come from checked-in fixtures and are not real buyers.",
+    ),
+  ).toHaveCount(0);
+  release();
+  await expect(page.getByText("provider_mode is live.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "Offline demonstration. Companies on this screen come from checked-in fixtures and are not real buyers.",
+    ),
+  ).toHaveCount(0);
+});

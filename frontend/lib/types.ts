@@ -25,6 +25,13 @@ export type ResearchRun = {
   progress: ResearchProgress;
   queries?: SearchQueryRecord[];
   discovery_records?: DiscoveryRecord[];
+  checkpoints?: CheckpointRecord[];
+};
+
+export type CheckpointRecord = {
+  node_name: string;
+  sequence: number;
+  state: Record<string, string>;
 };
 
 export type SearchQueryRecord = {
@@ -83,8 +90,8 @@ export type Company = {
   geographies: string[];
   buyer_roles: string[];
   qualification: string;
-  score_earned: number;
-  score_applicable: number;
+  score_earned: number | null;
+  score_applicable: number | null;
   normalized_score: string;
   score_breakdown: Record<string, number>;
   qualification_reasons: string[];
@@ -95,6 +102,9 @@ export type Company = {
   fixture_notice: string;
   identity_status?: "provisional" | "confirmed" | "legacy_unknown";
   fetch_failures?: FetchFailure[];
+  processing_status?: "scored" | "unprocessed";
+  content_quality?: string | null;
+  extraction_outcome?: string | null;
 };
 
 export type ProviderMode = "fake" | "demo" | "live";

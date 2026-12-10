@@ -78,6 +78,12 @@ function CompanyPage() {
               </div>
             </div>
             <FixtureNotice text={company.fixture_notice} />
+            {company.content_quality || company.extraction_outcome ? (
+              <p className="text-sm text-[#5c6b78]">
+                Content {company.content_quality ?? "unassessed"} · extraction{" "}
+                {company.extraction_outcome ?? "not recorded"}
+              </p>
+            ) : null}
             {company.identity_status === "provisional" ? (
               <p className="text-sm text-[#5c6b78]">
                 Provisional identity. The name is not confirmed by a retrieved company page.
@@ -119,7 +125,9 @@ function CompanyPage() {
                 <div>
                   <h2 className="font-medium">Score</h2>
                   <p className="text-sm text-[#5c6b78]">
-                    {company.score_earned} of {company.score_applicable} applicable points
+                    {company.processing_status === "unprocessed" || company.score_earned == null
+                      ? "Not scored"
+                      : `${company.score_earned} of ${company.score_applicable} applicable points`}
                   </p>
                 </div>
                 <p className="font-serif text-4xl tabular-nums text-[#102018]">
