@@ -7,7 +7,7 @@ Live recall is null with reason open_world. This module does not call a provider
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
 from typing import Literal
@@ -16,6 +16,7 @@ from app.evaluation.schema import UsageValue
 from app.workflow.scoring import rank_companies
 
 Directness = Literal["direct", "indirect", "inferred"]
+Aggregation = Literal["pooled", "per_case", "macro", "diagnostic"]
 _DIRECTNESS: tuple[Directness, ...] = ("direct", "indirect", "inferred")
 _RETRIEVED_SOURCES = frozenset({"page_extract", "procurement_notice"})
 
@@ -82,6 +83,7 @@ class RunView:
     document_domains: Mapping[str, str]
     signals: tuple[SignalPrediction, ...]
     usage: UsageValue
+    execution_ms: float | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,7 @@ class MetricResult:
     measure: Literal["precision", "recall"] | None = None
     numerator: int | None = None
     denominator: int | None = None
+    aggregation: Aggregation = "pooled"
 
 
 def evaluate(
@@ -134,11 +137,17 @@ def evaluate(
 ) -> list[MetricResult]:
     """Calculate every required metric. Live recall stays open-world."""
     qualified = _qualified(runs)
+    per_case = _per_case_precision(runs, gold)
     rows = [
         _precision_at(5, qualified, gold),
         _precision_at(10, qualified, gold),
         _precision_available(qualified, gold),
+        *per_case,
+        _macro("precision_at_5", per_case),
+        _macro("precision_at_10", per_case),
+        _macro("precision_available", per_case),
         _recall(runs, gold, live=live),
+        _qualified_buyer_recall(runs, gold, live=live),
         _role_accuracy(runs, gold),
     ]
     rows.extend(_per_role(runs, gold, pack_roles))
@@ -147,6 +156,7 @@ def evaluate(
     rows.extend(_duplicates(runs, gold))
     rows.extend(_signal_precision(runs, gold))
     rows.extend(_latency(runs))
+    rows.extend(_execution(runs))
     usage = _usage(runs)
     rows.append(MetricResult(metric="provider_usage", value=usage, unit="count", reason=None))
     cost, cost_reason = _dollar_cost(usage, prices)
@@ -203,6 +213,43 @@ def _precision_available(
     )
 
 
+def _per_case_precision(runs: Sequence[RunView], gold: GoldView) -> list[MetricResult]:
+    """Score each research request on its own. A short list stays insufficient_k."""
+    rows: list[MetricResult] = []
+    for run in runs:
+        qualified = _qualified([run])
+        for row in (
+            _precision_at(5, qualified, gold),
+            _precision_at(10, qualified, gold),
+            _precision_available(qualified, gold),
+        ):
+            rows.append(replace(row, case_id=run.case_id, aggregation="per_case"))
+    return rows
+
+
+def _macro(metric: str, rows: Sequence[MetricResult]) -> MetricResult:
+    """Unweighted mean of the per-case rows that have a denominator."""
+    selected = [row for row in rows if row.metric == metric and isinstance(row.value, int | float)]
+    if not selected:
+        case_rows = [row for row in rows if row.metric == metric]
+        if any(row.reason == "labels_absent" for row in case_rows):
+            reason = "labels_absent"
+        elif any(row.reason == "insufficient_k" for row in case_rows):
+            reason = "insufficient_k"
+        else:
+            reason = "no_qualified_companies"
+        return _null(metric, reason, "ratio", aggregation="macro")
+    return MetricResult(
+        metric=metric,
+        value=sum(float(row.value) for row in selected if isinstance(row.value, int | float))
+        / len(selected),
+        unit="ratio",
+        aggregation="macro",
+        available_count=len(selected),
+        denominator=len(selected),
+    )
+
+
 def _precision(
     name: str,
     companies: Sequence[CompanyPrediction],
@@ -240,6 +287,22 @@ def _recall(runs: Sequence[RunView], gold: GoldView, *, live: bool) -> MetricRes
             returned.update(company.domains)
     hits = sum(1 for domain in relevant if domain in returned)
     return _ratio("recall", hits, len(relevant))
+
+
+def _qualified_buyer_recall(runs: Sequence[RunView], gold: GoldView, *, live: bool) -> MetricResult:
+    """Relevant domains that a qualified company carries. Discovery recall stays separate."""
+    if live:
+        return _null("qualified_buyer_recall", "open_world", "ratio")
+    if gold.buyers is None:
+        return _null("qualified_buyer_recall", "labels_absent", "ratio")
+    relevant = [domain for domain, flag in gold.buyers.items() if flag]
+    if not relevant:
+        return _null("qualified_buyer_recall", "labels_absent", "ratio")
+    qualified_domains: set[str] = set()
+    for company in _qualified(runs):
+        qualified_domains.update(company.domains)
+    hits = sum(1 for domain in relevant if domain in qualified_domains)
+    return _ratio("qualified_buyer_recall", hits, len(relevant))
 
 
 def _role_accuracy(runs: Sequence[RunView], gold: GoldView) -> MetricResult:
@@ -452,6 +515,33 @@ def _latency(runs: Sequence[RunView]) -> list[MetricResult]:
     return rows
 
 
+def _execution(runs: Sequence[RunView]) -> list[MetricResult]:
+    """Local monotonic time for the fixture process. It is not the stored clock."""
+    measured = [run for run in runs if run.execution_ms is not None]
+    if not measured:
+        return []
+    samples = [run.execution_ms for run in measured if run.execution_ms is not None]
+    rows = [
+        MetricResult(
+            metric="fixture_execution_ms",
+            value=run.execution_ms,
+            unit="ms",
+            case_id=run.case_id,
+            aggregation="diagnostic",
+        )
+        for run in measured
+    ]
+    rows.append(
+        MetricResult(
+            metric="fixture_execution_ms",
+            value=_median(samples),
+            unit="ms",
+            aggregation="diagnostic",
+        )
+    )
+    return rows
+
+
 def _usage(runs: Sequence[RunView]) -> UsageValue:
     if not runs:
         return UsageValue(
@@ -553,6 +643,7 @@ def _ratio(
     role: str | None = None,
     directness: str | None = None,
     measure: Literal["precision", "recall"] | None = None,
+    aggregation: Aggregation = "pooled",
 ) -> MetricResult:
     if denominator == 0:
         message = f"{metric} refused a zero denominator"
@@ -567,6 +658,7 @@ def _ratio(
         measure=measure,
         numerator=numerator,
         denominator=denominator,
+        aggregation=aggregation,
     )
 
 
@@ -581,6 +673,7 @@ def _null(
     directness: str | None = None,
     measure: Literal["precision", "recall"] | None = None,
     denominator: int | None = None,
+    aggregation: Aggregation = "pooled",
 ) -> MetricResult:
     return MetricResult(
         metric=metric,
@@ -593,4 +686,5 @@ def _null(
         directness=directness,
         measure=measure,
         denominator=denominator,
+        aggregation=aggregation,
     )

@@ -1,6 +1,6 @@
 # home_appliances_v1 label provenance
 
-The gold labels in `home_appliances_v1.py` were written from each case narrative and the offline page text. They were not copied from a research-run prediction.
+The gold labels in `home_appliances_v1.py` were written from each case narrative and the offline page text. They were not copied from a research-run prediction. The same author wrote the page text and the labels, so this fixture does not measure a live model. The runner passes only `research_input` and `provider_responses` into `run_research`, and it compares labels after that call returns.
 
 Discovery receives `research_input` and `provider_responses` only. The domain `unretrieved-buyer.example` is a relevant buyer in the gold file and is absent from every search result and page body.
 

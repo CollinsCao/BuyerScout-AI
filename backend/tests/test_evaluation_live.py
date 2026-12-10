@@ -74,5 +74,8 @@ def test_live_metric_report_keeps_recall_open_world() -> None:
         prices=None,
     )
     recall = next(row for row in rows if row.metric == "recall")
+    qualified_recall = next(row for row in rows if row.metric == "qualified_buyer_recall")
     assert recall.value is None
     assert recall.reason == "open_world"
+    assert qualified_recall.value is None
+    assert qualified_recall.reason == "open_world"

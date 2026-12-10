@@ -265,6 +265,7 @@ class MetricRow(BaseModel):
     measure: Literal["precision", "recall"] | None = None
     numerator: int | None = None
     denominator: int | None = None
+    aggregation: Literal["pooled", "per_case", "macro", "diagnostic"] = "pooled"
 
     @model_validator(mode="after")
     def reason_and_value_are_exclusive(self) -> MetricRow:
@@ -291,6 +292,7 @@ class EvaluationReport(BaseModel):
     command: str
     timestamp: str
     live: bool
+    provider_mode: Literal["fake", "live"]
     benchmark_kind: Literal["offline_fixture", "live_research"]
     business_effectiveness: Literal["unmeasured"]
     rows: list[MetricRow]
@@ -302,6 +304,12 @@ class EvaluationReport(BaseModel):
             raise ValueError(message)
         if not self.live and self.benchmark_kind != "offline_fixture":
             message = "a fixture report must use the offline fixture kind"
+            raise ValueError(message)
+        if self.live and self.provider_mode != "live":
+            message = "a live report must record live provider mode"
+            raise ValueError(message)
+        if not self.live and self.provider_mode != "fake":
+            message = "a fixture report must record fake provider mode"
             raise ValueError(message)
         if any(row.live != self.live for row in self.rows):
             message = "every row must repeat the report live flag"

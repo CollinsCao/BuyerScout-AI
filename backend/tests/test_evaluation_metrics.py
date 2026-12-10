@@ -340,7 +340,11 @@ def test_unsupported_claims_silence_and_unprocessed_scores() -> None:
     assert available.available_count == 1  # type: ignore[attr-defined]
     assert available.value == 1.0  # type: ignore[attr-defined]
     recall = _by_name(rows, "recall")[0]
+    qualified_recall = _by_name(rows, "qualified_buyer_recall")[0]
     assert recall.value == 1.0  # type: ignore[attr-defined]
+    assert qualified_recall.value == 0.5  # type: ignore[attr-defined]
+    assert qualified_recall.numerator == 1  # type: ignore[attr-defined]
+    assert qualified_recall.denominator == 2  # type: ignore[attr-defined]
 
 
 def test_live_recall_stays_open_world_and_inferred_roles_are_excluded() -> None:
@@ -367,6 +371,83 @@ def test_live_recall_stays_open_world_and_inferred_roles_are_excluded() -> None:
         prices=None,
     )
     recall = _by_name(rows, "recall")[0]
+    qualified_recall = _by_name(rows, "qualified_buyer_recall")[0]
     accuracy = _by_name(rows, "buyer_role_exact_set_accuracy")[0]
     assert recall.value is None and recall.reason == "open_world"  # type: ignore[attr-defined]
+    assert qualified_recall.value is None and qualified_recall.reason == "open_world"  # type: ignore[attr-defined]
     assert accuracy.value == 0.0  # type: ignore[attr-defined]
+
+
+def test_pooled_precision_does_not_hide_a_short_case() -> None:
+    rows = evaluate(
+        [
+            _run(
+                tuple(_company(f"buyer-{index}.example") for index in range(5)),
+                case_id="full",
+            ),
+            _run((_company("only.example"),), case_id="short"),
+        ],
+        GoldView(
+            buyers={f"buyer-{index}.example": True for index in range(5)} | {"only.example": False},
+            roles={},
+            clusters=None,
+            claims={},
+            signals=frozenset(),
+        ),
+        pack_roles=_ROLES,
+        live=False,
+        prices=None,
+    )
+    pooled = _by_name(rows, "precision_at_5")[0]
+    short = next(
+        row
+        for row in rows
+        if row.metric == "precision_at_5" and row.case_id == "short"  # type: ignore[attr-defined]
+    )
+    macro = next(
+        row
+        for row in rows
+        if row.metric == "precision_at_5" and row.aggregation == "macro"  # type: ignore[attr-defined]
+    )
+    assert pooled.aggregation == "pooled"  # type: ignore[attr-defined]
+    assert pooled.numerator == 5 and pooled.denominator == 5  # type: ignore[attr-defined]
+    assert short.value is None and short.reason == "insufficient_k"  # type: ignore[attr-defined]
+    assert macro.value == 1.0  # type: ignore[attr-defined]
+    assert macro.denominator == 1  # type: ignore[attr-defined]
+
+
+def test_duplicate_rate_denominator_is_the_labeled_cluster_count() -> None:
+    rows = evaluate(
+        [
+            _run(
+                (
+                    _company("harbor-a.example", company_id="one"),
+                    _company("harbor-b.example", company_id="two"),
+                    _company("unrelated.example", company_id="three"),
+                )
+            )
+        ],
+        GoldView(
+            buyers={
+                "harbor-a.example": True,
+                "harbor-b.example": True,
+                "unrelated.example": True,
+            },
+            roles={},
+            clusters=(
+                frozenset({"harbor-a.example", "harbor-b.example"}),
+                frozenset({"missing-a.example", "missing-b.example"}),
+            ),
+            claims={},
+            signals=frozenset(),
+        ),
+        pack_roles=_ROLES,
+        live=False,
+        prices=None,
+    )
+    rate = _by_name(rows, "duplicate_rate")[0]
+    merges = _by_name(rows, "false_merge_count")[0]
+    assert rate.numerator == 0  # type: ignore[attr-defined]
+    assert rate.denominator == 2  # type: ignore[attr-defined]
+    assert rate.value == 0.0  # type: ignore[attr-defined]
+    assert merges.value == 0  # type: ignore[attr-defined]

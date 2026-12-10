@@ -80,6 +80,7 @@ def build_report(
         command=command,
         timestamp=moment.isoformat(),
         live=live,
+        provider_mode="live" if live else "fake",
         benchmark_kind="live_research" if live else "offline_fixture",
         business_effectiveness="unmeasured",
         rows=rows,
@@ -134,9 +135,10 @@ def render_markdown(report: EvaluationReport) -> str:
         f"- Code revision: `{report.code_revision or report.code_revision_reason}`",
         f"- Generated at: `{report.timestamp}`",
         f"- Live: `{str(report.live).lower()}`",
+        f"- Provider mode: `{report.provider_mode}`",
         "",
-        "| Metric | Slice | Value | Unit | Reason |",
-        "| --- | --- | --- | --- | --- |",
+        "| Metric | Aggregation | Slice | Numerator | Denominator | Value | Unit | Reason |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in report.rows:
         lines.append(
@@ -144,7 +146,10 @@ def render_markdown(report: EvaluationReport) -> str:
             + " | ".join(
                 (
                     row.metric,
+                    row.aggregation,
                     _slice(row),
+                    _count(row.numerator),
+                    _count(row.denominator),
                     _value(row),
                     row.unit,
                     row.reason or "",
@@ -157,8 +162,33 @@ def render_markdown(report: EvaluationReport) -> str:
             "",
             "Fixture precision is not production precision.",
             (
-                "Dollar cost is null unless a checked-in price table "
-                "with an effective date is present."
+                "Pooled precision ranks qualified companies from every case together. "
+                "It is not single-request Precision@K."
+            ),
+            (
+                "Per-case precision keeps insufficient_k when that case has fewer than "
+                "K qualified companies. Macro precision is the unweighted mean of the "
+                "per-case values that have a denominator, and its denominator is the "
+                "number of cases in that mean."
+            ),
+            (
+                "`recall` is candidate-discovery recall. A relevant domain counts when "
+                "any persisted company row carries it. `qualified_buyer_recall` counts "
+                "only qualified companies. Live runs leave both null with reason open_world."
+            ),
+            (
+                "`duplicate_rate` divides extra predicted companies by the number of gold "
+                "duplicate clusters. It is not the fraction of all companies that are duplicates."
+            ),
+            (
+                "`per_run_latency_ms` is the stored fixture clock. `fixture_execution_ms` "
+                "is a local monotonic diagnostic. It is not field latency and it is not "
+                "a performance threshold."
+            ),
+            (
+                "Fixture provider usage counts fake provider calls. It is not billable usage. "
+                "Dollar cost is null unless a checked-in price table with an effective date "
+                "is present."
             ),
             "",
         ]
@@ -200,6 +230,7 @@ def _attach(result: MetricResult, dataset_id: str, pack_hash: str, live: bool) -
         measure=result.measure,
         numerator=result.numerator,
         denominator=result.denominator,
+        aggregation=result.aggregation,
     )
 
 
@@ -208,6 +239,12 @@ def _slice(row: MetricRow) -> str:
     if row.available_count is not None:
         parts.append(f"available={row.available_count}")
     return ", ".join(parts)
+
+
+def _count(value: int | None) -> str:
+    if value is None:
+        return ""
+    return str(value)
 
 
 def _value(row: MetricRow) -> str:

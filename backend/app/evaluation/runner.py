@@ -6,6 +6,7 @@ Gold labels are applied only after the run returns.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -120,6 +121,7 @@ async def run_case(case: EvaluationCase, pack: IndustryPack, now: datetime) -> F
         raise OfflineModeError(message)
     provider_run = registry.open_run(case.case_id, limits=limits)
     store = EvaluationStore(now)
+    started = time.perf_counter()
     product = ProductInput(
         industry_id=pack.id,
         product_description=case.research_input.product_description,
@@ -133,9 +135,16 @@ async def run_case(case: EvaluationCase, pack: IndustryPack, now: datetime) -> F
         sessions=cast(SessionOpener, store),
         now=now,
     )
+    execution_ms = (time.perf_counter() - started) * 1000
     run_id = next(iter(store.runs))
     return FixtureRun(
-        observation=_observation(case.case_id, store, run_id, fetch.documents),
+        observation=_observation(
+            case.case_id,
+            store,
+            run_id,
+            fetch.documents,
+            execution_ms=execution_ms,
+        ),
         searched_text=tuple(call.query for call in search.calls),
         fetched_urls=tuple(fetch.calls),
     )
@@ -146,6 +155,8 @@ def _observation(
     store: EvaluationStore,
     run_id: UUID,
     documents: Mapping[str, str],
+    *,
+    execution_ms: float,
 ) -> RunView:
     record = store.runs[run_id]
     started = record.started_at or record.created_at
@@ -236,6 +247,7 @@ def _observation(
             output_tokens=tokens_out if known else None,
             token_reason=None if known else "tokens_not_returned",
         ),
+        execution_ms=execution_ms,
     )
 
 

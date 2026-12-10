@@ -105,6 +105,7 @@ async def test_fixture_report_is_offline_and_does_not_invent_cost() -> None:
     )
 
     assert report.live is False
+    assert report.provider_mode == "fake"
     assert report.benchmark_kind == "offline_fixture"
     assert report.business_effectiveness == "unmeasured"
     assert {row.metric for row in report.rows} >= _REQUIRED
@@ -115,7 +116,56 @@ async def test_fixture_report_is_offline_and_does_not_invent_cost() -> None:
     recall = next(row for row in report.rows if row.metric == "recall")
     assert dollar.value is None and dollar.reason == "price_table_absent"
     assert per_buyer.value is None and per_buyer.reason == "price_table_absent"
-    assert recall.reason is None and isinstance(recall.value, float)
+    assert recall.reason is None and recall.value == 16 / 17
+    assert recall.numerator == 16 and recall.denominator == 17
+    qualified_recall = next(row for row in report.rows if row.metric == "qualified_buyer_recall")
+    assert qualified_recall.value == 13 / 17
+    assert qualified_recall.numerator == 13 and qualified_recall.denominator == 17
+    pooled_five = next(
+        row for row in report.rows if row.metric == "precision_at_5" and row.aggregation == "pooled"
+    )
+    pooled_available = next(
+        row
+        for row in report.rows
+        if row.metric == "precision_available" and row.aggregation == "pooled"
+    )
+    short_case = next(
+        row
+        for row in report.rows
+        if row.metric == "precision_at_5" and row.case_id == "unsupported_claim"
+    )
+    full_case = next(
+        row
+        for row in report.rows
+        if row.metric == "precision_at_10" and row.case_id == "qualifying_buyers"
+    )
+    duplicate_rate = next(row for row in report.rows if row.metric == "duplicate_rate")
+    logical = next(row for row in report.rows if row.metric == "median_latency_ms")
+    diagnostic = [
+        row for row in report.rows if row.metric == "fixture_execution_ms" and row.case_id
+    ]
+    macro_available = next(
+        row
+        for row in report.rows
+        if row.metric == "precision_available" and row.aggregation == "macro"
+    )
+    role_accuracy = next(
+        row for row in report.rows if row.metric == "buyer_role_exact_set_accuracy"
+    )
+    integrity = next(row for row in report.rows if row.metric == "evidence_integrity")
+    support = next(row for row in report.rows if row.metric == "claim_support")
+    assert pooled_five.numerator == 5 and pooled_five.denominator == 5
+    assert pooled_available.numerator == 13 and pooled_available.denominator == 14
+    assert macro_available.denominator == 4 and macro_available.value == 0.75
+    assert role_accuracy.numerator == 16 and role_accuracy.denominator == 21
+    assert integrity.numerator == 33 and integrity.denominator == 33
+    assert support.numerator == 31 and support.denominator == 33
+    assert short_case.value is None and short_case.reason == "insufficient_k"
+    assert full_case.value == 1
+    assert duplicate_rate.numerator == 1 and duplicate_rate.denominator == 1
+    assert logical.value == 0
+    assert diagnostic
+    assert all(isinstance(row.value, float) and row.value > 0 for row in diagnostic)
     deferred = next(
         company
         for run in runs
