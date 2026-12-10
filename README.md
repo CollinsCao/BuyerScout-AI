@@ -345,6 +345,55 @@ The final offline gate on 2026-12-09 did not call Tavily, Firecrawl, SAM.gov, An
 
 Playwright used port 3019 because port 3000 was already taken. The four existing Phase 7 screenshots were restored after that run.
 
+## Phase 9 fixture evaluation
+
+The offline harness scores `home_appliances_v1` against hand-authored gold labels. Discovery receives the research input and the offline provider responses. It does not receive the gold buyer list. The held-out domain `unretrieved-buyer.example` is labeled relevant and is absent from those responses.
+
+This is an offline fixture benchmark. `live` is false. It is not a live research observation and it is not production precision. Real-world buyer-discovery effectiveness is unmeasured. Live evaluation was not executed.
+
+| Item | Value |
+| --- | --- |
+| Dataset | `home_appliances_v1` version 1 |
+| Industry pack | `home_appliances` `abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a` |
+| Command | `uv run python -m app.evaluation --dataset home_appliances_v1 --output ../docs/evaluation/home_appliances_v1` |
+| Report | [docs/evaluation/home_appliances_v1/report.json](docs/evaluation/home_appliances_v1/report.json) |
+
+The command above wrote that report from `backend/`. The same rows are in [report.md](docs/evaluation/home_appliances_v1/report.md). The benchmark uses fake provider responses. These are fixture values. They are not production precision, and they are not evidence that BuyerScout has discovered real qualified buyers.
+
+Headline precision is pooled. Qualified companies from all 11 cases are ranked together. That is not single-request Precision@K. Per-case rows keep `insufficient_k` when a case has fewer than 5 or 10 qualified companies. Macro precision is the unweighted mean of the per-case values that have a denominator.
+
+`recall` is candidate-discovery recall: 16 of 17 relevant domains appear on some persisted company, including unqualified and unprocessed rows. `qualified_buyer_recall` is 13 of 17. The held-out buyer is the discovery miss. `snippet-catalog.example` and both Willow companies are returned without qualifying.
+
+| Metric | Aggregation | Numerator | Denominator | Value | Reason |
+| --- | --- | --- | --- | --- | --- |
+| `precision_at_5` | pooled | 5 | 5 | 1 | |
+| `precision_at_10` | pooled | 10 | 10 | 1 | |
+| `precision_available` | pooled | 13 | 14 | 0.928571 | |
+| `precision_available` | macro | | 4 cases | 0.75 | |
+| `recall` | pooled | 16 | 17 | 0.941176 | |
+| `qualified_buyer_recall` | pooled | 13 | 17 | 0.764706 | |
+| `buyer_role_exact_set_accuracy` | pooled | 16 | 21 | 0.761905 | |
+| `evidence_integrity` | pooled | 33 | 33 | 1 | |
+| `claim_support` | pooled | 31 | 33 | 0.939394 | |
+| `duplicate_rate` | pooled | 1 | 1 cluster | 1 | |
+| `false_merge_count` | pooled | 0 | 1 cluster | 0 | |
+| `dollar_cost` | pooled | | | null | `price_table_absent` |
+| `cost_per_qualified_buyer` | pooled | | | null | `price_table_absent` |
+| `median_latency_ms` | pooled | | | 0 | Stored fixture timestamps match. |
+
+The duplicate rate uses one gold cluster, predicted as two companies. It is not a statement that every company is duplicated. `quartz-template.example` is the qualified company that is not a relevant buyer, and both of its predicted claims are judged unsupported. Provider usage on this fixture is 30 fake search calls, 20 fake page fetches, 82 fake LLM calls, and 0 procurement calls. Token counts are null because the fake provider does not return them. No provider price table is checked in, so monetary cost is unknown. `fixture_execution_ms` in the report is a local monotonic diagnostic and is not field latency.
+
+The offline gate on 2026-12-10 did not call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website. Frontend, Playwright, and the Docker image were left unchanged, so those checks were not re-run.
+
+| Check | Result |
+| --- | --- |
+| `uv run ruff check .` | All checks passed |
+| `uv run mypy` | Success, 62 source files |
+| `uv run pytest -q` with loopback `buyerscout_test` | 307 passed in 7.89s |
+| Offline evaluation command above | Wrote the report with `live` false and `provider_mode` fake |
+| `git diff --check` | No whitespace errors on the text diff |
+| Secret scan of the Phase 9 files | No provider credentials |
+
 ## How to work in this repository
 
 1. Read [AGENTS.md](AGENTS.md) and the active phase plan.

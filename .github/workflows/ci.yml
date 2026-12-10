@@ -36,6 +36,7 @@ jobs:
           working-directory: backend
       - run: uv sync --locked
       - run: uv run pytest
+      - run: uv run python -m app.evaluation --dataset home_appliances_v1 --output /tmp/buyerscout-eval
       - run: uv run ruff check .
       - run: uv run mypy
 

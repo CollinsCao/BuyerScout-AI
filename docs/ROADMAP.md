@@ -1,7 +1,7 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 8 is COMPLETED — LIVE PROVIDER ENGINEERING VALIDATED. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS NOT YET ESTABLISHED. Three bounded live research runs finished partial, with zero qualified buyers and no verified commercial claim. Do not start Phase 9 implementation.
-Last updated: 2026-12-09.
+Status: Phase 9 offline fixture evaluation is complete. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS IS NOT ESTABLISHED. The benchmark uses fake provider responses. Live evaluation was not executed. Three bounded live research runs from Phase 8 finished partial, with zero qualified buyers and no verified commercial claim.
+Last updated: 2026-12-10.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
 
@@ -149,7 +149,7 @@ All three finished `completed_partial` with zero qualified buyers and no verifie
 
 ## Phase 9 — Evaluation
 
-Not started. Phase 8 does not implement this phase. The handoff is an evaluation design, not a feature build:
+The offline harness is complete. It scores the hand-authored `home_appliances_v1` fixture with fake provider responses. Headline Precision@K is pooled across the eleven cases, and per-case rows keep `insufficient_k` when a case is short. `recall` is candidate-discovery recall. `qualified_buyer_recall` is reported separately. Live evaluation was not executed. The handoff below is the benchmark the harness runs:
 
 - A versioned labeled dataset, with no seeded buyer list supplied to discovery.
 - Search relevance, candidate discovery, and source-classification metrics.
@@ -164,7 +164,15 @@ Acceptance criteria:
 2. Each metric value is calculated by the harness or is null with a machine-readable reason. The report template does not contain pasted scores.
 3. The fixture report sets `live` to false and includes the dataset id and pack hash.
 4. The live-report command is a separate entry point and is not called by CI.
-5. The README or evaluation doc is updated with the command that was actually run and the report path. It is not updated with an unsupported performance claim.
+5. The README and [EVALUATION.md](EVALUATION.md) cite the command that was run and the report path. Fixture scores are not described as production precision.
+
+The fixture command, from `backend/`, is:
+
+```bash
+uv run python -m app.evaluation --dataset home_appliances_v1 --output ../docs/evaluation/home_appliances_v1
+```
+
+The report is [docs/evaluation/home_appliances_v1/report.json](evaluation/home_appliances_v1/report.json). `live` is false. `python -m app.evaluation.live` is a separate command. CI does not call it. It refuses to start when live mode is off.
 
 ## Suggested dependency order
 
@@ -193,6 +201,6 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 
 ## Remaining limits
 
-- Real-world buyer-discovery effectiveness is not established. Phase 9 is the evaluation, and it has not started.
+- Real-world buyer-discovery effectiveness is not established. The Phase 9 fixture report uses fake provider responses and is not a production precision claim. Live evaluation was not executed. Monetary cost is unknown.
 - Firecrawl and SAM.gov are implemented, optional, disabled, and not live-verified.
 - Account dollar cost for the three live runs is unknown.
