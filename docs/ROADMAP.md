@@ -1,6 +1,6 @@
 # BuyerScout AI — Roadmap
 
-Status: Phase 9 fixture evaluation is implemented. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS IS NOT ESTABLISHED. Live evaluation was not executed. Three bounded live research runs from Phase 8 finished partial, with zero qualified buyers and no verified commercial claim.
+Status: Phase 9 offline fixture evaluation is complete. REAL-WORLD BUYER DISCOVERY EFFECTIVENESS IS NOT ESTABLISHED. The benchmark uses fake provider responses. Live evaluation was not executed. Three bounded live research runs from Phase 8 finished partial, with zero qualified buyers and no verified commercial claim.
 Last updated: 2026-12-10.
 
 The first industry is `home_appliances`. [adr/003-home-appliances-and-phase-2.md](adr/003-home-appliances-and-phase-2.md) records that change and the Phase 2 scope.
@@ -149,7 +149,7 @@ All three finished `completed_partial` with zero qualified buyers and no verifie
 
 ## Phase 9 — Evaluation
 
-The offline harness is implemented. Live evaluation was not executed. The handoff below is the benchmark the harness now runs:
+The offline harness is complete. It scores the hand-authored `home_appliances_v1` fixture with fake provider responses. Headline Precision@K is pooled across the eleven cases, and per-case rows keep `insufficient_k` when a case is short. `recall` is candidate-discovery recall. `qualified_buyer_recall` is reported separately. Live evaluation was not executed. The handoff below is the benchmark the harness runs:
 
 - A versioned labeled dataset, with no seeded buyer list supplied to discovery.
 - Search relevance, candidate discovery, and source-classification metrics.
@@ -201,6 +201,6 @@ The planning estimate is a moderate portfolio system: nine implementation phases
 
 ## Remaining limits
 
-- Real-world buyer-discovery effectiveness is not established. The Phase 9 fixture report is not a production precision claim. Live evaluation was not executed.
+- Real-world buyer-discovery effectiveness is not established. The Phase 9 fixture report uses fake provider responses and is not a production precision claim. Live evaluation was not executed. Monetary cost is unknown.
 - Firecrawl and SAM.gov are implemented, optional, disabled, and not live-verified.
 - Account dollar cost for the three live runs is unknown.

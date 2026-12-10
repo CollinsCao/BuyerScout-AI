@@ -1,7 +1,7 @@
 {
   "benchmark_kind": "offline_fixture",
   "business_effectiveness": "unmeasured",
-  "code_revision": "0ce30a5fc17f33741135b4b490c850539d7357cb",
+  "code_revision": "80dc8dd560950fa18bf905d487752f91fdad5107",
   "code_revision_reason": null,
   "command": "uv run python -m app.evaluation --dataset home_appliances_v1 --output ../docs/evaluation/home_appliances_v1",
   "dataset_id": "home_appliances_v1",
@@ -9,8 +9,10 @@
   "industry_pack_id": "home_appliances",
   "live": false,
   "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+  "provider_mode": "fake",
   "rows": [
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -27,6 +29,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -43,6 +46,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": 14,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -59,6 +63,619 @@
       "value": 0.9285714285714286
     },
     {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "qualifying_buyers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 5,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": 5,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "qualifying_buyers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 10,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": 10,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 10,
+      "case_id": "qualifying_buyers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 10,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": 10,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "missing_us_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "missing_us_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "missing_us_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "contradicted_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "contradicted_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "contradicted_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "competitor_only",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "competitor_only",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "competitor_only",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "foreign_headquarters_us_operations",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "foreign_headquarters_us_operations",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 1,
+      "case_id": "foreign_headquarters_us_operations",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": 1,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "duplicate_brands",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 2,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "duplicate_brands",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 2,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 2,
+      "case_id": "duplicate_brands",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 2,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": 2,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "irrelevant_publishers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "irrelevant_publishers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "irrelevant_publishers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unsupported_claim",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unsupported_claim",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "insufficient_k",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 1,
+      "case_id": "unsupported_claim",
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": 0,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 0.0
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "snippet_only_evidence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "snippet_only_evidence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "snippet_only_evidence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unprocessed_candidate",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unprocessed_candidate",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "unprocessed_candidate",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unretrieved_relevant_buyer",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": null,
+      "case_id": "unretrieved_relevant_buyer",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "per_case",
+      "available_count": 0,
+      "case_id": "unretrieved_relevant_buyer",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": "no_qualified_companies",
+      "role": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "aggregation": "macro",
+      "available_count": 1,
+      "case_id": null,
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_5",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "macro",
+      "available_count": 1,
+      "case_id": null,
+      "dataset_id": "home_appliances_v1",
+      "denominator": 1,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_at_10",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 1.0
+    },
+    {
+      "aggregation": "macro",
+      "available_count": 4,
+      "case_id": null,
+      "dataset_id": "home_appliances_v1",
+      "denominator": 4,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "precision_available",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 0.75
+    },
+    {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -75,6 +692,24 @@
       "value": 0.9411764705882353
     },
     {
+      "aggregation": "pooled",
+      "available_count": null,
+      "case_id": null,
+      "dataset_id": "home_appliances_v1",
+      "denominator": 17,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "qualified_buyer_recall",
+      "numerator": 13,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ratio",
+      "value": 0.7647058823529411
+    },
+    {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -91,6 +726,7 @@
       "value": 0.7619047619047619
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -107,6 +743,7 @@
       "value": 0.8571428571428571
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -123,6 +760,7 @@
       "value": 0.75
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -139,6 +777,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -155,6 +794,7 @@
       "value": 0.75
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -171,6 +811,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -187,6 +828,7 @@
       "value": 0.6666666666666666
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -203,6 +845,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -219,6 +862,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -235,6 +879,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -251,6 +896,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -267,6 +913,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -283,6 +930,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -299,6 +947,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -315,6 +964,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -331,6 +981,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -347,6 +998,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -363,6 +1015,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -379,6 +1032,7 @@
       "value": 0.5
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -395,6 +1049,7 @@
       "value": null
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -411,6 +1066,7 @@
       "value": null
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -427,6 +1083,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -443,6 +1100,7 @@
       "value": 0.9393939393939394
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -459,6 +1117,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -475,6 +1134,7 @@
       "value": 0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -491,6 +1151,7 @@
       "value": 0.5
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -507,6 +1168,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -523,6 +1185,7 @@
       "value": 1.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "qualifying_buyers",
       "dataset_id": "home_appliances_v1",
@@ -539,6 +1202,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "missing_us_presence",
       "dataset_id": "home_appliances_v1",
@@ -555,6 +1219,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "contradicted_presence",
       "dataset_id": "home_appliances_v1",
@@ -571,6 +1236,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "competitor_only",
       "dataset_id": "home_appliances_v1",
@@ -587,6 +1253,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "foreign_headquarters_us_operations",
       "dataset_id": "home_appliances_v1",
@@ -603,6 +1270,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "duplicate_brands",
       "dataset_id": "home_appliances_v1",
@@ -619,6 +1287,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "irrelevant_publishers",
       "dataset_id": "home_appliances_v1",
@@ -635,6 +1304,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "unsupported_claim",
       "dataset_id": "home_appliances_v1",
@@ -651,6 +1321,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "snippet_only_evidence",
       "dataset_id": "home_appliances_v1",
@@ -667,6 +1338,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "unprocessed_candidate",
       "dataset_id": "home_appliances_v1",
@@ -683,6 +1355,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": "unretrieved_relevant_buyer",
       "dataset_id": "home_appliances_v1",
@@ -699,6 +1372,7 @@
       "value": 0.0
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -715,6 +1389,211 @@
       "value": 0.0
     },
     {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "qualifying_buyers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 25.263374904170632
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "missing_us_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.622749967500567
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "contradicted_presence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.830500094220042
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "competitor_only",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.69399986974895
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "foreign_headquarters_us_operations",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.560583021491766
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "duplicate_brands",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.812249897047877
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "irrelevant_publishers",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.17079216055572
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "unsupported_claim",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.418333044275641
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "snippet_only_evidence",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.047791922464967
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "unprocessed_candidate",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 7.626083912327886
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": "unretrieved_relevant_buyer",
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 10.638416046276689
+    },
+    {
+      "aggregation": "diagnostic",
+      "available_count": null,
+      "case_id": null,
+      "dataset_id": "home_appliances_v1",
+      "denominator": null,
+      "directness": null,
+      "live": false,
+      "measure": null,
+      "metric": "fixture_execution_ms",
+      "numerator": null,
+      "pack_hash": "abdd1721639011e95f07e00c34f80030b9eae53e26a247a3a75a7ecf7a83096a",
+      "reason": null,
+      "role": null,
+      "unit": "ms",
+      "value": 11.560583021491766
+    },
+    {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -739,6 +1618,7 @@
       }
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -755,6 +1635,7 @@
       "value": null
     },
     {
+      "aggregation": "pooled",
       "available_count": null,
       "case_id": null,
       "dataset_id": "home_appliances_v1",
@@ -771,5 +1652,5 @@
       "value": null
     }
   ],
-  "timestamp": "2026-12-10T17:18:58.442338+00:00"
+  "timestamp": "2026-12-10T18:17:17.221482+00:00"
 }

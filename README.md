@@ -358,24 +358,30 @@ This is an offline fixture benchmark. `live` is false. It is not a live research
 | Command | `uv run python -m app.evaluation --dataset home_appliances_v1 --output ../docs/evaluation/home_appliances_v1` |
 | Report | [docs/evaluation/home_appliances_v1/report.json](docs/evaluation/home_appliances_v1/report.json) |
 
-The command above wrote that report from `backend/`. The same rows are in [report.md](docs/evaluation/home_appliances_v1/report.md). Selected fixture values, not production values:
+The command above wrote that report from `backend/`. The same rows are in [report.md](docs/evaluation/home_appliances_v1/report.md). The benchmark uses fake provider responses. These are fixture values. They are not production precision, and they are not evidence that BuyerScout has discovered real qualified buyers.
 
-| Metric | Value | Reason |
-| --- | --- | --- |
-| `precision_at_5` | 1 | |
-| `precision_at_10` | 1 | |
-| `precision_available` | 0.928571 on 14 qualified companies | |
-| `recall` | 0.941176 | |
-| `buyer_role_exact_set_accuracy` | 0.761905 | |
-| `evidence_integrity` | 1 | |
-| `claim_support` | 0.939394 | |
-| `duplicate_rate` | 1 | One labeled cluster was predicted as two companies. |
-| `false_merge_count` | 0 | |
-| `dollar_cost` | null | `price_table_absent` |
-| `cost_per_qualified_buyer` | null | `price_table_absent` |
-| `median_latency_ms` | 0 | Stored fixture timestamps match. This is not field latency. |
+Headline precision is pooled. Qualified companies from all 11 cases are ranked together. That is not single-request Precision@K. Per-case rows keep `insufficient_k` when a case has fewer than 5 or 10 qualified companies. Macro precision is the unweighted mean of the per-case values that have a denominator.
 
-`precision_available` is below 1 because one qualified company is not a relevant buyer. `precision_at_10` does not include that company. Provider usage is in the report. Token counts are null because the offline provider does not return them. No provider price table is checked in.
+`recall` is candidate-discovery recall: 16 of 17 relevant domains appear on some persisted company, including unqualified and unprocessed rows. `qualified_buyer_recall` is 13 of 17. The held-out buyer is the discovery miss. `snippet-catalog.example` and both Willow companies are returned without qualifying.
+
+| Metric | Aggregation | Numerator | Denominator | Value | Reason |
+| --- | --- | --- | --- | --- | --- |
+| `precision_at_5` | pooled | 5 | 5 | 1 | |
+| `precision_at_10` | pooled | 10 | 10 | 1 | |
+| `precision_available` | pooled | 13 | 14 | 0.928571 | |
+| `precision_available` | macro | | 4 cases | 0.75 | |
+| `recall` | pooled | 16 | 17 | 0.941176 | |
+| `qualified_buyer_recall` | pooled | 13 | 17 | 0.764706 | |
+| `buyer_role_exact_set_accuracy` | pooled | 16 | 21 | 0.761905 | |
+| `evidence_integrity` | pooled | 33 | 33 | 1 | |
+| `claim_support` | pooled | 31 | 33 | 0.939394 | |
+| `duplicate_rate` | pooled | 1 | 1 cluster | 1 | |
+| `false_merge_count` | pooled | 0 | 1 cluster | 0 | |
+| `dollar_cost` | pooled | | | null | `price_table_absent` |
+| `cost_per_qualified_buyer` | pooled | | | null | `price_table_absent` |
+| `median_latency_ms` | pooled | | | 0 | Stored fixture timestamps match. |
+
+The duplicate rate uses one gold cluster, predicted as two companies. It is not a statement that every company is duplicated. `quartz-template.example` is the qualified company that is not a relevant buyer, and both of its predicted claims are judged unsupported. Provider usage on this fixture is 30 fake search calls, 20 fake page fetches, 82 fake LLM calls, and 0 procurement calls. Token counts are null because the fake provider does not return them. No provider price table is checked in, so monetary cost is unknown. `fixture_execution_ms` in the report is a local monotonic diagnostic and is not field latency.
 
 The offline gate on 2026-12-10 did not call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website. Frontend, Playwright, and the Docker image were left unchanged, so those checks were not re-run.
 
@@ -383,8 +389,8 @@ The offline gate on 2026-12-10 did not call Tavily, Firecrawl, SAM.gov, Anthropi
 | --- | --- |
 | `uv run ruff check .` | All checks passed |
 | `uv run mypy` | Success, 62 source files |
-| `uv run pytest -q` with loopback `buyerscout_test` | 305 passed in 7.01s |
-| Offline evaluation command above | Wrote the report with `live` false |
+| `uv run pytest -q` with loopback `buyerscout_test` | 307 passed in 7.89s |
+| Offline evaluation command above | Wrote the report with `live` false and `provider_mode` fake |
 | `git diff --check` | No whitespace errors on the text diff |
 | Secret scan of the Phase 9 files | No provider credentials |
 

@@ -4,7 +4,7 @@ Persistent instructions for Cursor and other coding agents working in BuyerScout
 
 ## Current gate
 
-Phase 9 fixture evaluation is implemented. Real-world buyer-discovery effectiveness is not established. The fixture report is not production precision. Do not run `python -m app.evaluation.live`, and do not turn live mode on or call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website, unless the user explicitly asks for a live run. The default `python -m app.live_smoke` command is preflight only. `check` and `research` are separate operator commands. Do not run them unless the user explicitly asks. The offline evaluation command is `python -m app.evaluation`.
+Phase 9 offline fixture evaluation is complete. Real-world buyer-discovery effectiveness is not established. The fixture report uses fake provider responses and is not production precision. Do not start a new phase unless the user asks. Do not run `python -m app.evaluation.live`, and do not turn live mode on or call Tavily, Firecrawl, SAM.gov, Anthropic, or an external website, unless the user explicitly asks for a live run. The default `python -m app.live_smoke` command is preflight only. `check` and `research` are separate operator commands. Do not run them unless the user explicitly asks. The offline evaluation command is `python -m app.evaluation`.
 
 The checked-in offline catalog is served only when `BUYERSCOUT_DEMO_MODE` is true. Ordinary fake mode can return an empty result. Live mode stays off unless `BUYERSCOUT_LIVE_MODE` is true and the required credentials are present. Live mode and demo mode cannot be combined. A missing credential fails closed. It does not fall back to fixtures.
 

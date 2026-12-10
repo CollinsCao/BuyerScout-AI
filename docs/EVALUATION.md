@@ -1,6 +1,6 @@
 # BuyerScout AI — Evaluation
 
-Status: The Phase 9 fixture harness computes the metrics below. Live evaluation was not executed. No fixture score is a production or real-world effectiveness claim.
+Status: Phase 9 offline fixture evaluation is complete. The harness scores fake provider responses. Live evaluation was not executed. No fixture score is a production or real-world effectiveness claim.
 Last updated: 2026-12-10.
 
 Feature-level checks start in the phase that introduces the behavior. A discovery change gets a discovery fixture. An evidence, classification, deduplication, or scoring change gets a fixture that locks that behavior. Those checks are regression guards. They are not the full benchmark.
@@ -103,15 +103,20 @@ The formulas above are unchanged. The harness uses these counting rules so a mis
 
 - Qualified companies are ranked with the product rank key. A company is qualified only when its qualification is `qualified` and both score fields are present. Unprocessed rows and null scores stay out of precision.
 - If any company in the precision denominator has no gold buyer label, precision is null with reason `labels_absent`. An unlabeled domain is not treated as relevant and is not treated as irrelevant.
-- Recall's denominator is the set of domains labeled `relevant_buyer`. A domain counts as returned when any persisted company row, including an unqualified or unprocessed row, carries that registrable domain. An empty relevant set is `labels_absent`.
-- Live recall is null with reason `open_world` even when fixture labels are present.
+- Headline `precision_at_5`, `precision_at_10`, and `precision_available` rows use aggregation `pooled`. The harness ranks qualified companies from every case in one list. That is micro precision over the pooled list. It is not single-request Precision@K.
+- Each case also has aggregation `per_case`. A case with fewer than K qualified companies keeps `insufficient_k`. A case with no qualified company keeps `no_qualified_companies`.
+- Aggregation `macro` is the unweighted mean of the per-case values that have a denominator. Cases with a null reason stay out of that mean. The macro denominator is the number of cases included, not the number of companies.
+- `recall` is candidate-discovery recall. Its denominator is the set of domains labeled `relevant_buyer`. A domain counts as returned when any persisted company row, including an unqualified or unprocessed row, carries that registrable domain. An empty relevant set is `labels_absent`.
+- `qualified_buyer_recall` uses the same denominator and counts a domain only when a qualified company with both scores present carries it. The two rows stay separate.
+- Live `recall` and live `qualified_buyer_recall` are null with reason `open_world` even when fixture labels are present.
 - Buyer-role accuracy compares verified predicted roles with the gold set. Inferred roles are excluded. A labeled domain that was not returned is an empty prediction. Per-role precision is null with reason `no_predictions` when that role was not verified on a labeled company. Per-role recall is null with reason `labels_absent` when the gold count for that role is zero.
 - Evidence integrity counts each claim citation. A snippet citation is not intact. A citation whose excerpt is missing from the retrieved document, or whose document domain is not the company domain, is not intact. Zero citations yield `no_citations`. If citations exist and the run did not retain page bodies, the value is null with reason `document_not_stored`.
 - Claim support is the fraction of predicted claims whose human judgment says the excerpt supports the claim. A predicted claim with no judgment makes the metric null with reason `labels_absent`. No predicted claims yields `no_predictions`.
-- Duplicate rate is `(predicted companies that intersect a gold cluster − gold cluster count) / gold cluster count`. `false_merge_count` adds `clusters matched − 1` for each predicted company that intersects more than one gold cluster. No cluster labels yields `labels_absent`.
+- Duplicate rate is `(predicted companies that intersect a gold cluster − gold cluster count) / gold cluster count`. The denominator is the number of labeled duplicate clusters. Companies outside every cluster do not enter it. A rate of 1 means the labeled clusters contain one extra predicted company per cluster on average. It is not the fraction of all companies that are duplicates. `false_merge_count` adds `clusters matched − 1` for each predicted company that intersects more than one gold cluster. No cluster labels yields `labels_absent`.
 - A buying-signal true positive matches the gold signal type and evidence URL. Each directness row is separate. No emitted signals for that directness yields `no_predictions`.
-- Latency is `finished_at - started_at` in milliseconds. The offline store stamps both fields from the fixture clock, so the stored interval is 0. That is not wall-clock time and it is not a field latency.
-- Dollar cost multiplies measured usage by a checked-in price table that has an effective date. No table is checked in. Dollar cost and cost per qualified buyer are null with reason `price_table_absent`. When a table exists and no company is qualified, cost per qualified buyer is null with reason `no_qualified_companies`. Token counts stay null with reason `tokens_not_returned` when the provider does not report them.
+- `per_run_latency_ms` is `finished_at - started_at` in milliseconds. The offline store stamps both fields from the fixture clock, so the stored interval is 0. That is the logical fixture interval. It is not measured execution time and it is not a field latency.
+- `fixture_execution_ms` is a separate diagnostic. The runner records `time.perf_counter()` around the research call. It can vary between machines and runs. It has no pass threshold. A report without that measurement omits the row.
+- Fixture `provider_usage` counts calls made to the fake providers. It is not billable usage and it is not an account charge. Dollar cost multiplies measured usage by a checked-in price table that has an effective date. No table is checked in. Dollar cost and cost per qualified buyer are null with reason `price_table_absent`. When a table exists and no company is qualified, cost per qualified buyer is null with reason `no_qualified_companies`. Token counts stay null with reason `tokens_not_returned` when the provider does not report them.
 
 ## Commands
 
@@ -127,7 +132,7 @@ That command reads `home_appliances_v1`, writes `live: false`, and does not call
 uv run python -m app.evaluation.live
 ```
 
-The live command refuses to start when live mode is off. It also refuses unless `BUYERSCOUT_EVALUATION_LIVE_APPROVED=yes`. It uses the existing smoke budgets, does not load fixture provider responses, and reports recall as null with reason `open_world`. CI runs the fixture command and does not run the live command. Live evaluation was not executed for this phase.
+The live command refuses to start when live mode is off. It also refuses unless `BUYERSCOUT_EVALUATION_LIVE_APPROVED=yes`. It uses the existing smoke budgets, does not load fixture provider responses or gold labels, and reports both recall rows as null with reason `open_world`. CI runs the fixture command and does not run the live command. Live evaluation was not executed.
 
 ## Publishing results
 
