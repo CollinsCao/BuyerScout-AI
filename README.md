@@ -236,3 +236,9 @@ GitHub Actions runs the backend checks, the fixture evaluation, and the dashboar
 - Deterministic deduplication is by registrable domain. One labeled fixture cluster remains two companies.
 
 Interview and resume notes are in [docs/portfolio/PROJECT_SUMMARY.md](docs/portfolio/PROJECT_SUMMARY.md).
+
+## Copyright and usage
+
+Original BuyerScout AI source code is copyright Yuqi Cao. All rights reserved. The terms are in [COPYRIGHT.md](COPYRIGHT.md).
+
+Third-party components keep their own licenses. The vendored Public Suffix List in `backend/app/workflow/public_suffix_list.dat` remains under the Mozilla Public License 2.0. Its notice stays in that file, and the snapshot is identified in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
