@@ -16,7 +16,7 @@ Detailed product scope is in [docs/PRD.md](docs/PRD.md). The phase record is in 
 
 The offline demo needs no provider credentials. Set `BUYERSCOUT_DEMO_MODE=true` and leave `BUYERSCOUT_LIVE_MODE` false. The dashboard loads a checked-in catalog of synthetic companies on `.example` domains. Those companies are not real discovered buyers.
 
-The walkthrough is [docs/portfolio/DEMO.md](docs/portfolio/DEMO.md). Phase 7 captures are in [docs/images/phase-07/](docs/images/phase-07/). A newer local edit of those four files is unstaged and is not part of this documentation commit.
+The walkthrough is [docs/portfolio/DEMO.md](docs/portfolio/DEMO.md). Phase 7 captures of the offline catalog are in [docs/images/phase-07/](docs/images/phase-07/).
 
 ## Key features
 

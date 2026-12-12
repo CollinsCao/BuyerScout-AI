@@ -8,7 +8,7 @@ Follow the Quick start in the [README](../../README.md). The API must be started
 
 The banner should say this is an offline demonstration and that the companies are not real buyers. If that banner is absent, stop. You are not looking at the demo catalog.
 
-Checked-in captures from the Phase 7 dashboard session are in [docs/images/phase-07/](../images/phase-07/). A newer local edit of those four files was reviewed and left unstaged. Use the running app as the current screen.
+Checked-in captures of this offline catalog are in [docs/images/phase-07/](../images/phase-07/).
 
 ## Script
 
